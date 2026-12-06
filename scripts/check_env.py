@@ -86,6 +86,19 @@ def main():
     mc = model.config
     dev = model.get_input_embeddings().weight.device
 
+    # 2b. the model must be a thinking model (closes </think>), or no item ever gets a label
+    from xprobe.generate import thinking_check
+
+    t = time.time()
+    tc = thinking_check(model, tok, cfg)
+    print(f"thinking check ({time.time() - t:.0f}s): template mentions think: {tc['template_mentions_think']}; "
+          f"closed </think>: {tc['closed_think']} after {tc['n_reasoning_tokens']} reasoning tokens; "
+          f"parsed answer: {tc['parsed_answer']} (expected B)")
+    if not tc["closed_think"]:
+        problems.append("model never closed </think>: it is not a Qwen3 thinking model (e.g. an Instruct-2507 "
+                        "checkpoint). Use the hybrid Qwen/Qwen3-4B or Qwen/Qwen3-8B; every generation would "
+                        "otherwise be labelled truncated")
+
     # 3. fp16 headroom on real text
     ids = tok(SAMPLE_TEXT, return_tensors="pt").input_ids[:, :2048].to(dev)
     with torch.no_grad():

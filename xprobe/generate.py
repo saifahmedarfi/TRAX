@@ -144,6 +144,37 @@ def _gen_hf(reqs, g: dict, tokenizer, sid, out_path: Path, model_path: str):
         append_jsonl(out_path, [finalize(r, gi, tokenizer, sid, g["max_new_tokens"]) for r, gi in zip(batch, gen)])
 
 
+THINK_CHECK_ITEM = {
+    "item_id": "think_check", "sample_id": "think_check", "lang": "en", "split": "eval",
+    "question": "What is 17 + 25?", "options": {"A": "32", "B": "42", "C": "52", "D": "43"},
+}
+
+
+@torch.no_grad()
+def thinking_check(model, tokenizer, cfg: dict, max_new_tokens: int = 1536) -> dict:
+    """Generate one prompt exactly as the pipeline does and check that the model closes its
+    <think> block. Non-thinking models (e.g. Qwen3-*-Instruct-2507) never emit </think>, so
+    every generation would be labelled truncated and the run would produce no labels."""
+    tmpl = tokenizer.chat_template or ""
+    if isinstance(tmpl, dict):
+        tmpl = " ".join(tmpl.values())
+    req = make_requests([THINK_CHECK_ITEM], "baseline", tokenizer, cfg)[0]
+    sid = special_ids(tokenizer)
+    dev = input_device(model)
+    out = model.generate(
+        input_ids=torch.tensor([req["prompt_ids"]], device=dev), do_sample=False,
+        max_new_tokens=max_new_tokens, eos_token_id=sid["eos"], pad_token_id=tokenizer.pad_token_id,
+    )
+    rec = finalize(req, out[0, len(req["prompt_ids"]):].tolist(), tokenizer, sid, max_new_tokens)
+    return {
+        "template_mentions_think": "<think>" in tmpl or "enable_thinking" in tmpl,
+        "closed_think": rec["think_end"] >= 0,
+        "n_reasoning_tokens": rec["n_reasoning_tokens"],
+        "parsed_answer": rec["parsed_answer"],
+        "answer_text": rec["answer_text"][:200],
+    }
+
+
 def run_generation(reqs: list[dict], cfg: dict, tokenizer, out_path: Path) -> list[dict]:
     """Generate for every request not already in `out_path` (resumable)."""
     done = {r["item_id"] for r in read_jsonl(out_path)}
