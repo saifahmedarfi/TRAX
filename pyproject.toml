@@ -1,0 +1,11 @@
+[project]
+name = "xprobe"
+version = "0.1.0"
+description = "Cross-lingual chain-of-thought monitoring with linear probes"
+requires-python = ">=3.10"
+
+[tool.setuptools]
+packages = ["xprobe"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

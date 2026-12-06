@@ -1,0 +1,24 @@
+# Week 1 on a single RTX 4070 Super (12 GB, Ada sm_89): Qwen3-4B, English -> Bengali.
+# Same protocol, data and decision rule as the 8B run (docs/research_design.md, deviations log).
+# Qwen3-8B does not fit: ~16.4 GB in 16-bit. Quantised 8B is not allowed (it changes the
+# activations being probed), so 4B is the largest model this GPU can run.
+#
+# Memory: Qwen3-4B bf16 ~7.5 GiB weights (tied embeddings). KV = 144 KiB/token
+# (36 layers x 8 kv-heads x 128 dim x K,V x 2 B). At 0.88 utilisation that leaves ~1.8 GiB
+# for KV, ~13k tokens, i.e. 1-2 full 8k CoTs at once. If the GPU also drives a display, check
+# the free memory reported by scripts/check_env.py and lower gpu_memory_utilization to fit.
+inherit: base.yaml
+run_name: week1_qwen3_4b_en_bn
+languages: [en, bn]
+
+model:
+  # EDIT: local copy of Qwen3-4B (a directory with config.json + safetensors).
+  path: /path/to/models/Qwen3-4B
+
+generation:
+  dtype: bfloat16               # Ada supports bf16: no fp16 overflow risk
+  tensor_parallel_size: 1
+  gpu_memory_utilization: 0.88
+  max_num_seqs: 12
+  disable_custom_all_reduce: false   # single GPU: irrelevant
+  hf_batch_size: 2              # HF fallback: 7.5 GiB weights + 2 x ~1.1 GiB KV

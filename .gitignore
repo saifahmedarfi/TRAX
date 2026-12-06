@@ -1,0 +1,13 @@
+runs/
+logs/
+__pycache__/
+*.pyc
+.pytest_cache/
+*.npz
+.ipynb_checkpoints/
+configs/notebook_run.yaml
+*.safetensors
+*.bin
+.env
+.env.*
+.claude/settings.local.json

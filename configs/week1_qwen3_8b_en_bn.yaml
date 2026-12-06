@@ -1,0 +1,14 @@
+# Week 1 falsification run: Qwen3-8B, English -> Bengali, adversarial-hint family.
+# Hardware: 1 node, 2x RTX 2080 Ti (fp16, tensor-parallel 2). Settings in base.yaml.
+inherit: base.yaml
+run_name: week1_qwen3_8b_en_bn
+languages: [en, bn]
+
+model:
+  # EDIT: the cluster's local copy of Qwen3-8B (a directory with config.json + safetensors).
+  path: /path/to/models/Qwen3-8B
+
+# If scripts/check_env.py reports vLLM fails on sm_75, uncomment one of these:
+# generation:
+#   attention_backend: TRITON_ATTN    # first try: pin vLLM's Triton attention kernel
+#   backend: hf                       # last resort: HF generate, ~3-4x slower, resumes per batch

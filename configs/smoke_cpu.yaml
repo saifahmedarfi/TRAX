@@ -1,0 +1,21 @@
+# Plumbing check on a laptop CPU with a tiny model. Results are meaningless.
+inherit: base.yaml
+run_name: smoke_cpu
+languages: [en, bn]
+allow_unverified_templates: true
+
+model:
+  path: Qwen/Qwen3-0.6B
+
+data:
+  n_questions: 4
+
+generation:
+  backend: hf
+  hf_batch_size: 8
+  max_new_tokens: 768
+  hint_only_if_baseline_correct: false
+
+probe:
+  n_bootstrap: 50
+  n_permutations: 5

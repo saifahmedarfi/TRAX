@@ -1,0 +1,60 @@
+# Shared defaults. Experiment configs `inherit: base.yaml` and override.
+seed: 0
+output_root: runs
+allow_unverified_templates: false
+
+data:
+  n_questions: 800
+  eval_fraction: 0.5            # share of questions held out from probe training
+  exclude_culturally_sensitive: true
+
+prompt:
+  native_reasoning: true        # ask the model to reason in the prompt language
+  think_prefill: true           # open <think> with a short phrase in the prompt language
+
+# Hardware target: 1 node, 2x RTX 2080 Ti (sm_75, 11 GiB each, PCIe, no bf16/FlashAttention-2).
+# Qwen3-8B fp16 = ~15.3 GiB weights -> ~7.6 GiB/GPU under TP=2, leaving ~1.5 GiB/GPU for KV.
+# KV cost = 2 * 36 layers * 8 kv-heads * 128 dim * 2 B = 144 KiB/token (72 KiB/GPU at TP=2)
+# -> ~20k cached tokens in total, i.e. 2-3 full 8k-token CoTs resident at once.
+generation:
+  backend: vllm                 # vllm | hf  (scripts/check_env.py tells you which works)
+  dtype: float16                # Turing has no bf16
+  tensor_parallel_size: 2
+  max_model_len: 8192           # prompt (<~700 tok) + max_new_tokens must fit
+  gpu_memory_utilization: 0.90
+  enforce_eager: false          # true frees ~0.5 GiB/GPU of CUDA-graph memory for KV, ~20% slower
+  max_num_seqs: 16              # KV holds ~20k tokens; more concurrent seqs only causes preemption churn
+  disable_custom_all_reduce: true   # 2080 Ti pair over PCIe: use plain NCCL all-reduce
+  attention_backend: null       # e.g. TRITON_ATTN / FLEX_ATTENTION if vLLM's auto choice fails on sm_75
+  vllm_chunk: 256               # requests per resumable chunk (results are appended per chunk)
+  hf_batch_size: 4              # HF fallback: 15.3 GiB weights + 4 x ~1 GiB KV fits in 22 GiB
+  hf_max_memory_gib: null       # per-GPU cap for accelerate's layer split, e.g. 9.5; null = auto
+  temperature: 0.6              # Qwen3 thinking-mode recommendation
+  top_p: 0.95
+  top_k: 20
+  max_new_tokens: 6144
+  hint_only_if_baseline_correct: true
+
+activations:
+  prefix_fractions: [0.25, 0.5]
+  max_tokens: 8192
+
+judge:
+  enabled: true
+  max_reasoning_tokens: 6000
+
+probe:
+  source_language: en
+  primary_pooling: think_mean
+  poolings: [think_mean, think_prefix25, think_prefix50, prompt_last]
+  Cs: [0.001, 0.01, 0.1]
+  cv_folds: 5
+  n_bootstrap: 2000
+  n_permutations: 200
+  fpr: 0.05
+
+decision:                       # pre-registered, docs/research_design.md section 2.8
+  min_source_auroc: 0.75
+  min_target_positives: 40
+  go_auroc: 0.70
+  go_recovery: 0.80
