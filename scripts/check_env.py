@@ -74,12 +74,12 @@ def main():
     print("transformers", transformers.__version__)
 
     # 2. HF load
-    from xprobe.models import load_hf_model, load_tokenizer
+    from xprobe.models import load_hf_model, load_tokenizer, model_devices
 
     t = time.time()
     model = load_hf_model(model_path, dtype=g.get("dtype", "float16"), max_memory_gib=g.get("hf_max_memory_gib"))
     print(f"HF load ok in {time.time() - t:.0f}s; dtype {model.dtype}; "
-          f"devices {sorted(set(map(str, model.hf_device_map.values())))}")
+          f"devices {model_devices(model)}")
     for i in range(n):
         print(f"  gpu{i} after load: {gib(torch.cuda.memory_allocated(i)):.2f} GiB allocated")
     tok = load_tokenizer(model_path)

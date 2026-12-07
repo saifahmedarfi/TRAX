@@ -71,3 +71,14 @@ def test_nonfinite_rows_are_flagged():
         hd.remove()
     assert finite.tolist() == [True, False, True]
     assert np.isfinite(acts["think_mean"][[0, 2]]).all()
+
+
+def test_model_devices_without_hf_device_map():
+    # transformers 5 sets no hf_device_map for a single-device load; check_env must not crash
+    from xprobe.models import model_devices
+
+    m = _tiny_model()
+    assert getattr(m, "hf_device_map", None) is None
+    assert model_devices(m) == ["cpu"]
+    m.hf_device_map = {"model.layers.0": 0, "model.layers.1": 1}
+    assert model_devices(m) == ["0", "1"]

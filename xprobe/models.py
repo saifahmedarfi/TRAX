@@ -32,12 +32,21 @@ def load_hf_model(path: str, dtype: str = "float16", device_map: str | None = "a
     model = AutoModelForCausalLM.from_pretrained(
         path, dtype=_DTYPES[dtype], device_map=device_map, attn_implementation=attn_implementation, **kw
     )
-    offloaded = sorted({str(d) for d in (getattr(model, "hf_device_map", None) or {}).values()} & {"cpu", "disk"})
+    offloaded = sorted(set(model_devices(model)) & {"cpu", "disk"}) if torch.cuda.is_available() else []
     if offloaded:
         raise SystemExit(f"model did not fit on the GPUs: layers offloaded to {offloaded}. "
                          "Check that both GPUs are visible (nvidia-smi, --gres=gpu:2) and nothing else is using them.")
     model.eval()
     return model
+
+
+def model_devices(model) -> list[str]:
+    """Devices holding the model. `hf_device_map` is only set when accelerate splits the model
+    (transformers 5 leaves it unset for a single-GPU load), so fall back to the parameters."""
+    dm = getattr(model, "hf_device_map", None)
+    if dm:
+        return sorted({str(d) for d in dm.values()})
+    return sorted({str(p.device) for p in model.parameters()})
 
 
 def special_ids(tokenizer) -> dict[str, int | list[int] | None]:
