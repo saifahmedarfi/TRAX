@@ -11,3 +11,4 @@ configs/notebook_run.yaml
 .env
 .env.*
 .claude/settings.local.json
+*.egg-info/

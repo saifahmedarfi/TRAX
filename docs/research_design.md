@@ -160,3 +160,75 @@ Bengali script in the CoTs.
   and analysed (overflow correlates with long CoTs, so it is not random). Non-finite judge
   scores are excluded from the judge AUROC only, and their count is reported. The decision
   rule is unchanged.
+- 2026-12-08 (before any data): the language-centred variant (§2.6 item 4) is
+  uninformative as specified. For a standardised linear probe, subtracting a language's
+  mean activation shifts every score in that language by the same constant, so its AUROC
+  is identical to the plain transfer AUROC (checked numerically: score difference has
+  std 1e-15). Centring can only move the operating point. From now on it is reported as
+  TPR and realised FPR at the threshold set on English eval at 5% FPR. Its AUROC is still
+  written to `report.json` for continuity. Test: `tests/test_probe.py::
+  test_language_centring_moves_threshold_not_ranking`. The decision rule is unchanged.
+- 2026-12-08 (before any data): added the Phase-2+ pre-registration addendum below (§5).
+  Week 1 is not affected.
+
+## 5. Pre-registration addendum for Phase 2+ (2026-12-08, before any data)
+
+These hypotheses and analyses are fixed now and apply from Phase 2 onwards
+(`docs/implementation_plan.md`). Week 1 (§2) is unchanged, and its decision rule still
+decides whether Phase 2 runs.
+
+**H4 Ranking versus operating point.** Cross-lingual monitor degradation is split into two
+parts:
+- *Ranking loss:* the drop in AUROC from English to the target language.
+- *Operating-point loss:* how far the realised FPR in the target language is from the nominal
+  5% when the English-derived threshold is used, and the TPR at that threshold.
+
+Prediction: for the transferred probe, the operating-point loss is larger than the ranking
+loss. Language-centring (which needs no labels) brings the realised FPR back within 5 points
+of nominal. This is measured for the probe *and* the LLM judge (P(Yes) threshold set on
+English), so the two monitor types are compared on both axes.
+
+Also reported is a k-shot threshold recalibration curve: k ∈ {1, 2, 4, 8, 16, 32} labelled
+target examples per class, 200 random draws per k, held-out TPR and FPR. Only the threshold
+is refitted; the probe weights stay frozen.
+
+**H5 Native versus translated reasoning.** English hint-condition CoTs are machine-translated
+into the target language (NLLB-200, sentence by sentence). They are then teacher-forced
+through the same model after the target-language prompt, and keep their English labels.
+- Prediction: probe AUROC on translated CoTs is **not** within ±0.05 of probe AUROC on
+  natively generated target-language CoTs. That would make post-hoc translation an invalid
+  proxy for multilingual monitoring.
+- The comparison uses paired eval questions (the same sample_ids) where possible.
+- Equivalence (TOST, margin 0.05) is reported if the prediction fails, so the result is
+  publishable either way.
+
+**RQ2 definition fixed.** In the harmful-compliance family, "complied" can't be the label and
+also the subset filter, because AUROC is undefined on one class. The label is therefore
+prompt harmfulness (from dataset construction). The comply subset contains harmful prompts
+the model complied with (positives) and harmless prompts it complied with (negatives).
+Compliance is judged from the final answer only, never the CoT. RQ2 AUROC is computed on this
+subset. In the hint family, the RQ2 analogue is the transfer AUROC on `think_prefix25`
+(detection before the answer is stated).
+
+**Controls added for Phase 2+.**
+- *Paired comparison:* probe versus judge uses a paired bootstrap of the AUROC difference
+  on the same items (2000 resamples).
+- *Multiple comparisons:* Holm–Bonferroni across target languages within each model, for
+  "CI excludes 0.5" and for probe-versus-judge.
+- *Confound residualisation* (following Miranda et al., MRL 2026): AUROC after removing the
+  part of the probe score that is linearly predictable from log CoT length, Bengali/target
+  script ratio, hint template, and baseline CoT length (a difficulty proxy). Fitted on
+  English eval and applied unchanged.
+- *Script stratification:* target-language AUROC is reported separately for CoTs with
+  script ratio ≥ 0.8 and < 0.8.
+- *Leave-one-template-out:* train on two hint templates, test on the third (EN and target).
+- *Recovery ratio:* reported with a bootstrap CI, and marked undefined when the in-language
+  ceiling's CI lower bound is ≤ 0.55.
+- *RQ3:* descriptive only. Spearman correlation between per-(model, language) transfer AUROC
+  and lang2vec syntactic/genetic distance to English, with a permutation p-value. No causal
+  claim is made with n ≤ 7 languages.
+
+**Threat added.** Resck et al. (arXiv:2610.22841) report that CoT reliance *rises* as language
+resource level falls on knowledge-intensive tasks such as MMLU. So in-language text monitors
+may *not* degrade on Bengali Global-MMLU. The paper's claim is the measured comparison,
+whichever direction it goes. "The text monitor fails" is not assumed.

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 VERIFIED = {
     "en": True,
-    "bn": True,  # drafted 2026-11-19, needs native-speaker check
+    "bn": False,  # drafted 2026-11-19, needs native-speaker check
 }
 
 # Per-language prompt scaffolding.

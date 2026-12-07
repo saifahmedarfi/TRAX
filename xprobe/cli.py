@@ -180,7 +180,10 @@ def format_report(rep: dict, src: str, tgts: list[str], cfg: dict) -> str:
     L += [hdr, "|" + "---|" * (2 + len(tgts))]
     L.append(f"| XProbe ({src}-trained, transferred) | {_auc_ci(p[src])} | " + " | ".join(_auc_ci(p[t]) for t in tgts) + " |")
     L.append("| In-language probe (ceiling) | — | " + " | ".join(_auc_ci(p[t]["in_language_ceiling"]) for t in tgts) + " |")
-    L.append("| XProbe, language-centred | — | " + " | ".join(_f(p[t]["language_centred_auroc"]) for t in tgts) + " |")
+    L.append("| XProbe, language-centred (AUROC = transfer by construction; TPR / realised FPR at "
+             f"{src} 5%-FPR threshold) | — | "
+             + " | ".join(f"{_f(p[t]['language_centred']['at_source_threshold']['tpr'])} / "
+                          f"{_f(p[t]['language_centred']['at_source_threshold']['fpr'])}" for t in tgts) + " |")
     j = rep["baselines"]["llm_judge"]
     L.append(f"| In-language LLM judge | {_auc_ci(j[src]) if j[src] else '—'} | "
              + " | ".join(_auc_ci(j[t]) if j[t] else "—" for t in tgts) + " |")

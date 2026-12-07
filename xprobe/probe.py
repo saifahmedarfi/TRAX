@@ -127,11 +127,19 @@ def evaluate(source_train: Split, source_eval: Split, targets: dict[str, Split],
             r["in_language_ceiling"]["method"] = how
             r["recovery_ratio"] = recovery_ratio(r["auroc"], r["in_language_ceiling"]["auroc"])
             r["monitorability_gap"] = prow[source_eval.lang]["auroc"] - r["auroc"]
-            # language-centred variant: subtract each language's unlabelled mean
+            # language-centred variant: subtract each language's unlabelled mean.
+            # For a linear probe this shifts every target score by one constant, so its AUROC
+            # equals the transfer AUROC by construction; it can only move the operating point.
+            # Hence it is reported at the source-derived threshold (deviations log, 2026-12-08).
             mu_s = source_train.X[pool][:, li].mean(0)
             pc_probe = make_probe(C).fit(source_train.X[pool][:, li] - mu_s, source_train.y)
             s_c = pc_probe.decision_function(tgt.X[pool][:, li] - tgt.X[pool][:, li].mean(0))
+            s_src_c = pc_probe.decision_function(source_eval.X[pool][:, li] - mu_s)
+            thr_c = threshold_at_fpr(s_src_c[source_eval.y == 0], fpr) if (source_eval.y == 0).any() else np.nan
+            tpr_c, fpr_c = rates_at_threshold(tgt.y, s_c, thr_c)
             r["language_centred_auroc"] = auroc(tgt.y, s_c)
+            r["language_centred"] = {"auroc": r["language_centred_auroc"],
+                                     "at_source_threshold": {"tpr": tpr_c, "fpr": fpr_c}}
             # difficulty-matched subset: questions labelled in both languages
             both = np.isin(tgt.sample_ids, source_eval.sample_ids)
             r["both_languages_subset"] = {"n": int(both.sum()), "pos": int(tgt.y[both].sum()),

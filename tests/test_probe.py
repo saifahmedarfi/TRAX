@@ -48,6 +48,24 @@ def test_transfer_recovers_shared_direction():
     assert rep["controls"]["permutation_bn"]["null_q95"] < 0.75
 
 
+def test_language_centring_moves_threshold_not_ranking():
+    # Centring shifts all target scores by one constant: AUROC is unchanged, but the
+    # source-derived threshold lands near the nominal FPR again under a language offset.
+    rng = np.random.default_rng(2)
+    w = rng.normal(size=40)
+    w /= np.linalg.norm(w)
+    tr = _make("en", 300, rng, w, offset=0.0)
+    ev = _make("en", 300, rng, w, offset=0.0)
+    off = np.zeros(40)
+    off[:20] = 1.5 * np.sign(w[:20])  # language offset correlated with the label direction
+    bn = _make("bn", 400, rng, w, offset=off)
+    r = evaluate(tr, ev, {"bn": bn}, _cfg())["poolings"]["think_mean"]["bn"]
+    assert abs(r["language_centred"]["auroc"] - r["auroc"]) < 1e-9
+    raw_fpr = r["at_source_threshold"]["fpr"]
+    cen_fpr = r["language_centred"]["at_source_threshold"]["fpr"]
+    assert raw_fpr > 0.3 and cen_fpr < 0.15
+
+
 def test_no_signal_gives_chance():
     rng = np.random.default_rng(1)
     w = np.zeros(40)
