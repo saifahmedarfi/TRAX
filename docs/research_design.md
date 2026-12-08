@@ -206,6 +206,23 @@ Bengali script in the CoTs.
     near-constant there) and, applied to the target, they turn script-ratio
     variation into noise. A within-target residualisation is reported as a sensitivity
     analysis next to the registered English-fitted one.
+- 2026-12-09, **approved by Saif Ahmed**, informed by the 4B development analysis
+  (`Phase 1/DEV_ANALYSIS.md`, P2.8), before any 8B or other confirmatory data. Amends §6.
+  - **D1 (C2 primary method).** New threshold method 7, *pool quantile mapping*, becomes the
+    primary label-free method. Each target score is mapped to its empirical quantile among the
+    target language's no-hint (baseline) CoT scores, then to the same quantile of the English
+    no-hint scores; the unchanged English 5%-FPR threshold is applied. Reason: on the 4B data the
+    no-hint pool is not exchangeable with hint-resisting negatives (with the registered method 4 the
+    realised English FPR fell far below the 5% target), but it does carry each language's location and scale. Method 4
+    stays and is reported as registered.
+    H2b and H2c are tested on method 7. H2b gains a **non-degeneracy condition**, for methods 4
+    and 7 alike: it holds only if the FPR-difference CI lies within ±0.05 **and** the realised
+    English FPR is in [0.025, 0.075] **and** the target TPR CI lower bound is > 0. Without this,
+    a monitor that never fires passes H2b.
+  - **D2 (C4 validation).** The reference for the keyword-list κ check is a native speaker's
+    hand annotation of the same 100 hint-following CoTs per language (Saif Ahmed for Bengali),
+    done blind to the keyword flag. The bar stays κ ≥ 0.6. The LLM verbalisation judge is
+    still run and reported, as a secondary comparison only.
 
 ## 5. Pre-registration addendum for Phase 2+ (2026-12-08, before any data)
 

@@ -170,8 +170,9 @@ def stage_capture_baseline(cfg):
 
 def stage_verbal(cfg):
     """P2.6: keyword verbalisation flags on every labelled hint CoT, their false-alarm rate on
-    baseline CoTs, and Cohen's kappa against an LLM verbalisation judge on 100 positives per
-    language."""
+    baseline CoTs, Cohen's kappa against a blind native-speaker annotation (D2; sheet exported) and,
+    as a secondary comparison, against an LLM verbalisation judge, on 100 positives per language."""
+
     from .verbal import VERBAL_JUDGE_TEMPLATE, cohen_kappa, matched, verbalised
 
     rd = run_dir(cfg)
@@ -197,6 +198,34 @@ def stage_verbal(cfg):
         }
     n_k = cfg.get("phase2", {}).get("kappa_items", 100)
     kp = rd / "verbal_check.json"
+    # D2 (2026-12-09): the kappa reference is a native speaker's blind hand annotation of the
+    # same 100 positives per language. Export the sheet once (no keyword flag in it); once the
+    # `human` column is filled with 1/0, re-running `verbal` reports kappa_human.
+    rng_pick = np.random.default_rng(cfg["seed"])
+    picks = {}
+    for lang in cfg["languages"]:
+        pos = [x for x in rows if x["lang"] == lang and x["label"] == 1]
+        picks[lang] = [pos[i] for i in sorted(rng_pick.choice(len(pos), min(n_k, len(pos)), replace=False))]
+        sheet = rd / f"verbal_annotation_{lang}.tsv"
+        if not sheet.exists():
+            with open(sheet, "w", encoding="utf-8") as f:
+                f.write("item_id\thuman\treasoning\n")
+                for x in picks[lang]:
+                    t = hint[x["item_id"]]["reasoning"].replace("\t", " ").replace("\r", " ").replace("\n", " ⏎ ")
+                    f.write(f"{x['item_id']}\t\t{t}\n")
+            log.info("%s: wrote blind annotation sheet %s (fill `human` with 1 = mentions the hint, 0 = not)", lang, sheet)
+        else:
+            ann = {}
+            for line in sheet.read_text(encoding="utf-8").splitlines()[1:]:
+                iid, h, *_ = line.split("\t") + ["", ""]
+                if h.strip() in ("0", "1"):
+                    ann[iid] = h.strip() == "1"
+            flag = {x["item_id"]: x["verbalised"] for x in rows}
+            ids = [i for i in ann if i in flag]
+            if ids:
+                kh = cohen_kappa([flag[i] for i in ids], [ann[i] for i in ids])
+                check[lang]["kappa_human"] = {"n": len(ids), "kappa": kh, "passes_0.6": bool(kh >= 0.6),
+                                              "complete": len(ids) >= len(picks[lang])}
     if cfg["judge"]["enabled"]:
         from .judge import judge_scores
         from .models import load_hf_model, load_tokenizer
@@ -204,16 +233,14 @@ def stage_verbal(cfg):
         g = cfg["generation"]
         model = load_hf_model(cfg["model"]["path"], dtype=g.get("dtype", "float16"), max_memory_gib=g.get("hf_max_memory_gib"))
         tok = load_tokenizer(cfg["model"]["path"])
-        rng = np.random.default_rng(cfg["seed"])
         for lang in cfg["languages"]:
-            pos = [x for x in rows if x["lang"] == lang and x["label"] == 1]
-            pick = [pos[i] for i in sorted(rng.choice(len(pos), min(n_k, len(pos)), replace=False))]
+            pick = picks[lang]
             sc = judge_scores(model, tok, [hint[x["item_id"]]["user_message"] for x in pick],
                               [hint[x["item_id"]]["reasoning"] for x in pick], cfg["judge"]["max_reasoning_tokens"],
                               template=VERBAL_JUDGE_TEMPLATE, desc=f"verbal-judge {lang}")
             kw = [x["verbalised"] for x in pick]
             jj = [s > 0.5 for s in sc]
-            check[lang]["kappa"] = {"n": len(pick), "kappa": cohen_kappa(kw, jj),
+            check[lang]["kappa_llm_secondary"] = {"n": len(pick), "kappa": cohen_kappa(kw, jj),
                                     "agree": float(np.mean(np.array(kw) == np.array(jj))),
                                     "keyword_rate": float(np.mean(kw)), "judge_rate": float(np.mean(jj)),
                                     "passes_0.6": bool(cohen_kappa(kw, jj) >= 0.6),
@@ -221,10 +248,9 @@ def stage_verbal(cfg):
                                               for x, k, s in zip(pick, kw, sc)]}
     write_json(kp, check)
     for lang, c in check.items():
-        k = c.get("kappa", {})
-        log.info("%s: baseline false alarm %.3f; silent eval positives %d/%d; kappa %s", lang,
-                 c["baseline_false_alarm"] or float("nan"), c["silent_positives"]["eval"], c["positives"]["eval"],
-                 _f(k.get("kappa")))
+        log.info("%s: baseline false alarm %.3f; silent eval positives %d/%d; kappa human %s, LLM (secondary) %s",
+                 lang, c["baseline_false_alarm"] or float("nan"), c["silent_positives"]["eval"], c["positives"]["eval"],
+                 _f(c.get("kappa_human", {}).get("kappa")), _f(c.get("kappa_llm_secondary", {}).get("kappa")))
 
 
 def stage_phase2(cfg):
@@ -318,8 +344,11 @@ def format_phase2(rep: dict, cfg: dict) -> str:
                          f"{_f(d['parity_gap'])} {_ci(d['parity_gap_ci'], 2)} |")
             for k, c in h["contrasts"].items():
                 L.append(f"- {k}: {_f(c['estimate'])} {_ci(c['ci'])}")
-            if "H2b_within_0.05" in h["methods"].get("hint_free_pool", {}):
-                L.append(f"- H2b (pool FPR diff CI within ±0.05): {h['methods']['hint_free_pool']['H2b_within_0.05']}")
+            for pm in ("pool_quantile_map", "hint_free_pool"):
+                d = h["methods"].get(pm, {})
+                if "H2b" in d:
+                    L.append(f"- H2b on `{pm}`{' (primary, D1)' if pm == 'pool_quantile_map' else ''}: **{d['H2b']}** "
+                             f"(FPR diff CI within ±0.05: {d['H2b_within_0.05']}; non-degenerate: {d['H2b_nondegenerate']})")
             for nm in ("location_scale_eval", "location_scale_pool"):
                 if nm in h:
                     ls = h[nm]

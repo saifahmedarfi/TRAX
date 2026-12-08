@@ -109,3 +109,25 @@ def test_residualise_drops_source_constant_covariate():
     _, rt, kept = stats.residualise(s_src, c_src, s_tgt, c_tgt, return_kept=True)
     assert kept.tolist() == [True, False]
     assert stats.auroc_test(y, rt, n_boot=20)["auroc"] > 0.85
+
+
+def test_quantile_map_restores_operating_point_and_flags_degenerate_pool():
+    rng = np.random.default_rng(9)
+    sy, ss = _scores(rng, 3000)
+    ty, ts = _scores(rng, 3000, shift=-3.0, scale=0.5)
+    # pools sit ABOVE the negatives (not exchangeable with them), but share the language's shift/scale
+    src_pool = 1.5 + rng.normal(0, 1, 3000)
+    tgt_pool = -3.0 + 0.5 * (1.5 + rng.normal(0, 1, 3000))
+    r = calibrate.bootstrap_operating_points(sy, ss, ty, ts, src_pool=src_pool, tgt_pool=tgt_pool, n_boot=100)
+    qm, hp = r["methods"]["pool_quantile_map"], r["methods"]["hint_free_pool"]
+    assert abs(qm["tgt_fpr"] - qm["src_fpr"]) < 0.02 and qm["tgt_tpr"] > 0.3
+    assert qm["H2b"]
+    assert hp["src_fpr"] < 0.025 and not hp["H2b_nondegenerate"] and not hp["H2b"]
+    assert "H2c_qmap_minus_centred_gap" not in r["contrasts"]      # no centred scores passed
+    assert "H2c_qmap_minus_standardised_gap" in r["contrasts"]
+
+
+def test_quantile_map_is_monotone():
+    rng = np.random.default_rng(10)
+    m = calibrate.quantile_map(np.linspace(-5, 5, 50), rng.normal(size=500), rng.normal(3, 2, size=500))
+    assert np.all(np.diff(m) >= 0)
