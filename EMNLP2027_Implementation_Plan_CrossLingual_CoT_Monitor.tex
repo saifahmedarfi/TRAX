@@ -1,0 +1,310 @@
+% TRAX implementation plan (v2, 2026-12-08). Mirrors docs/implementation_plan.md.
+% Build:  latexmk -pdf -outdir=build EMNLP2027_Implementation_Plan_CrossLingual_CoT_Monitor.tex
+%         cp build/EMNLP2027_Implementation_Plan_CrossLingual_CoT_Monitor.pdf .
+\documentclass[10pt,a4paper]{article}
+
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{mathptmx}                  % Times, as in the proposal
+\usepackage[scaled=0.92]{helvet}
+\usepackage[a4paper,left=2.2cm,right=2.2cm,top=1.8cm,bottom=2.0cm]{geometry}
+\usepackage[table]{xcolor}
+\usepackage{array,tabularx,xltabular,booktabs}
+\usepackage{enumitem}
+\usepackage{amssymb}
+\usepackage{pifont}
+\usepackage{fancyhdr}
+\usepackage{titlesec}
+\usepackage{microtype}
+\usepackage[hidelinks]{hyperref}
+
+% ---- look of the proposal -------------------------------------------------------------
+\definecolor{navy}{RGB}{44,62,80}
+\definecolor{rowgray}{RGB}{244,246,248}
+\definecolor{muted}{RGB}{110,110,110}
+\definecolor{donegreen}{RGB}{21,128,61}
+\newcommand{\hdr}{\rowcolor{navy}}
+\newcommand{\h}[1]{\textcolor{white}{\textbf{\sffamily #1}}}
+\newcommand{\done}{\textcolor{donegreen}{\ding{51}}}
+\newcommand{\todo}{$\square$}
+\newcommand{\step}[1]{\textbf{#1}}
+\newcolumntype{L}{>{\raggedright\arraybackslash}X}
+\newcolumntype{P}[1]{>{\raggedright\arraybackslash}p{#1}}
+\renewcommand{\arraystretch}{1.25}
+\setlist[itemize]{label=\raisebox{0.15ex}{\scriptsize$\blacksquare$},leftmargin=1.4em,itemsep=2pt,topsep=3pt}
+\setlist[enumerate]{leftmargin=1.6em,itemsep=2pt,topsep=3pt}
+
+\titleformat{\section}{\large\bfseries}{\thesection}{0.6em}{}
+\titlespacing*{\section}{0pt}{12pt}{5pt}
+\titleformat{\subsection}{\normalsize\bfseries}{\thesubsection}{0.5em}{}
+\titlespacing*{\subsection}{0pt}{8pt}{3pt}
+
+\pagestyle{fancy}
+\fancyhf{}
+\renewcommand{\headrulewidth}{0pt}
+\cfoot{\footnotesize\color{muted} TRAX --- Implementation Plan (Saif Ahmed) --- Page \thepage}
+\fancypagestyle{plain}{\fancyhf{}\renewcommand{\headrulewidth}{0pt}%
+  \cfoot{\footnotesize\color{muted} TRAX --- Implementation Plan (Saif Ahmed) --- Page \thepage}}
+
+\hypersetup{pdftitle={TRAX: Implementation Plan (v2)},pdfauthor={Saif Ahmed}}
+
+\begin{document}
+
+% ---- title block -------------------------------------------------------------------------
+\begin{center}
+{\LARGE\bfseries The Threshold Doesn't Travel: Cross-Lingual\\[2pt]
+Chain-of-Thought Monitoring with Latent Probes}\\[6pt]
+{\large\itshape Implementation Plan v2 for EMNLP 2027 (ACL Rolling Review)}\\[8pt]
+{\large Saif Ahmed}\\[2pt]
+{\itshape Department of Computer Science and Engineering, North South University, Dhaka, Bangladesh}\\[3pt]
+{\small\color{muted} Project: TRAX (package \texttt{xprobe}) \,$|$\, Companion to Proposal v3
+\,$|$\, Status as of 8 December 2026}
+\end{center}
+\vspace{-2pt}\noindent\rule{\linewidth}{0.4pt}
+
+\paragraph{Purpose.}
+This document turns Proposal v3 (claims C1--C4) into tracked steps. Each phase is a table of steps
+with a stable ID, an owner, where the work happens, what it produces, and when it counts as done.
+Each phase ends with a \emph{gate}, a written decision, before the next phase starts. The
+pre-registered protocol and every confirmatory test are in \texttt{docs/research\_design.md}. This
+PDF is set from \texttt{docs/implementation\_plan.md} (v2, 8 December 2026). The Markdown file is the working
+copy, ticked as steps complete; regenerate this PDF after major changes.
+
+\noindent\textbf{Owners:} S = Saif; C = Claude (or another coding assistant); S+C = Claude
+prepares, Saif checks. \textbf{Status:} \done{} done, \todo{} open.
+
+\noindent\rule{\linewidth}{0.4pt}
+
+% =========================================================================================
+\section{Rules for every step}
+\begin{enumerate}
+\item \textbf{Pre-registration first.} Any new test, threshold or protocol change gets a dated entry in
+  \texttt{docs/research\_design.md} \emph{before} the data it applies to exists or is looked at.
+\item \textbf{Development vs.\ confirmatory.} Qwen3-4B EN$\rightarrow$BN (Week~1) is the development
+  set, so method tuning happens only there. Every other cell is confirmatory.
+\item \textbf{Never change} \texttt{max\_new\_tokens} (6144) or \texttt{max\_model\_len} (8192)
+  without a deviations entry. For memory, only these may change, in order:
+  \texttt{gpu\_memory\_utilization} / \texttt{kv\_cache\_memory\_gib} $\rightarrow$
+  \texttt{max\_num\_seqs} $\rightarrow$ \texttt{enforce\_eager} $\rightarrow$ \texttt{hf\_batch\_size}.
+\item \textbf{Never delete} \texttt{runs/}. Generation resumes from it.
+\item \textbf{Code changes:} minimal change $\rightarrow$ unit test $\rightarrow$ \texttt{pytest -q}
+  $\rightarrow$ \texttt{python scripts/build\_notebook.py} $\rightarrow$ commit citing the step ID.
+  Push only when Saif asks.
+\item \textbf{Privacy:} no result numbers in commits, issues, branch names or public documents.
+  Numbers live in the git-ignored \texttt{Phase N/} folders.
+\item \textbf{Record per run:} model commit sha, repo commit, wall time, NaN/overflow counts,
+  truncation by language and label.
+\end{enumerate}
+
+% =========================================================================================
+\section{Status board}
+\begin{center}\small
+\begin{tabularx}{\linewidth}{@{}P{0.9cm}LP{2.6cm}P{3.6cm}P{2.3cm}@{}}
+\hdr \h{Phase} & \h{Goal} & \h{Dates (planned)} & \h{Gate} & \h{Status}\\
+P0 & Setup and pre-flight & 7--8 Dec & environment, templates, pre-flight & \done{} (P0.5--P0.8 open)\\
+\rowcolor{rowgray}P1 & Week-1 falsification, Qwen3-4B EN$\rightarrow$BN & 8 Dec & pre-registered verdict & \done{} \textbf{PARTIAL}\\
+P2 & Register and build C2/C4 tooling; Qwen3-8B headline replication & 9 Dec -- 3 Jan & 8B verdict; tooling tested; grid fixed & \todo\\
+\rowcolor{rowgray}P3 & Languages, translated arm, baselines, harmful family & 4 Jan -- 31 Jan & smoke run passes; all templates verified & \todo\\
+P4 & Generation and capture grid & 1 Feb -- 21 Mar & manifest complete & \todo\\
+\rowcolor{rowgray}P5 & Confirmatory analysis H1--H4, RQ5 & 22 Mar -- 18 Apr & each claim marked supported / not / underpowered & \todo\\
+P6 & Writing, verification, internal review & 19 Apr -- 21 May & draft frozen & \todo\\
+\rowcolor{rowgray}P7 & Submission and release & ARR deadline (tentative 28 May 2027) & submitted & \todo\\
+\end{tabularx}
+\end{center}
+\noindent\textbf{Critical path:} P2.1 $\rightarrow$ P2.10 (8B run) $\rightarrow$ P2.11 (grid)
+$\rightarrow$ P4 $\rightarrow$ P5 $\rightarrow$ P6. P3 code work runs in parallel with the GPU time
+of P2.10.
+
+% =========================================================================================
+\section{P0 Setup and pre-flight (done)}
+\begin{center}\small
+\begin{tabularx}{\linewidth}{@{}P{0.95cm}LP{0.8cm}P{3.4cm}P{3.9cm}@{}}
+\hdr \h{ID} & \h{Step} & \h{Who} & \h{Done when} & \h{Status}\\
+P0.1 & Native-speaker check of the Bengali strings; flag set & S & \texttt{VERIFIED["bn"]=True} committed & \done{} ``correct'' (\emph{sothik}) dropped from the authority hint\\
+\rowcolor{rowgray}P0.2 & Venv \texttt{\texttildelow{}/venvs/xprobe} (vLLM 0.34.0, torch 2.14.0+cu130, transformers 5.22.2), gcc, papermill, Jupyter & C & \texttt{pytest -q} green & \done{} 15 passed\\
+P0.3 & Download \texttt{Qwen/Qwen3-4B} & C & sha recorded & \done{} \texttt{1cfa9a72\ldots}\\
+\rowcolor{rowgray}P0.4 & Pre-flight on the RTX 4070 SUPER & C & \texttt{ALL CHECKS PASSED} & \done{} after memory and sampler settings\\
+P0.5 & Confirm the EMNLP 2027 ARR deadline & S & official date in the status board & \todo{} tentative 28 May 2027\\
+\rowcolor{rowgray}P0.6 & One notebook location & S & decision recorded & \todo\\
+P0.7 & Model sha and wall time written into \texttt{report.md} automatically & C & test passes & \todo\\
+\rowcolor{rowgray}P0.8 & GitHub authentication on \texttt{seal4070}, then push & S & \texttt{git push origin main} works & \todo{} see Section~\ref{sec:machine}\\
+\end{tabularx}
+\end{center}
+
+% =========================================================================================
+\section{P1 Week~1: Qwen3-4B, English $\rightarrow$ Bengali (done)}
+\begin{center}\small
+\begin{tabularx}{\linewidth}{@{}P{0.95cm}LP{4.2cm}P{3.0cm}@{}}
+\hdr \h{ID} & \h{Step} & \h{Done when} & \h{Status}\\
+P1.1 & \texttt{build}: Global-MMLU, CS dropped, N = 800, question split fixed & \texttt{items.jsonl} has 1600 rows & \done\\
+\rowcolor{rowgray}P1.2 & Notebook run via papermill in \texttt{Phase 1/} & \texttt{PAPERMILL\_EXIT 0} & \done{} 7 h 26 min\\
+P1.3 & Label gate: $\geq$ 40 BN eval positives; script share; truncation & values in the run report & \done\\
+\rowcolor{rowgray}P1.4 & NaN/overflow counts & \texttt{nonfinite.json} read & \done{} 0 / 0\\
+P1.5 & \texttt{report.md} verdict copied verbatim & \texttt{Phase 1/PHASE1\_REPORT.md} & \done\\
+\rowcolor{rowgray}P1.6 & Apply the decision rule $\rightarrow$ next action & verdict logged & \done{} PARTIAL $\rightarrow$ proceed; C2 and RQ5 central\\
+\end{tabularx}
+\end{center}
+\noindent\textbf{Gate P1:} passed on 8 December 2026. Numbers are in the private run report.
+
+% =========================================================================================
+\section{P2 Register and build C2/C4 tooling; Qwen3-8B headline replication (9 Dec -- 3 Jan)}
+Everything new is registered \emph{before} the 8B run, so the 8B run is the first confirmatory test
+of H2 (C2).
+
+{\small
+\begin{xltabular}{\linewidth}{@{}P{0.95cm}LP{0.75cm}P{4.0cm}P{2.7cm}P{0.9cm}@{}}
+\hdr \h{ID} & \h{Step} & \h{Who} & \h{How / where} & \h{Done when} & \h{Est.}\\
+\endfirsthead
+\hdr \h{ID} & \h{Step} & \h{Who} & \h{How / where} & \h{Done when} & \h{Est.}\\
+\endhead
+P2.1 & \textbf{Register} H1--H4, hint-free pool, parity metric, lexical baseline, silent subset and power gate & S+C & \texttt{research\_design.md} \S6 (drafted, pending approval) & committed before any 8B generation & 0.5 d\\
+\rowcolor{rowgray}P2.2 & Capture activations for \textbf{baseline (no-hint) CoTs} of eval questions, all poolings & C & \texttt{capture --include-baseline} $\rightarrow$ \texttt{activations/}\allowbreak\texttt{\{lang\}\_}\allowbreak\texttt{baseline.npz} & unit test on the tiny model; smoke run & 1 d\\
+P2.3 & Threshold module: raw, centring, standardisation, \textbf{hint-free pool}, k-shot curve (k $\in$ \{1,2,4,8,16,32\}, 200 draws); parity gap with bootstrap CI; location/scale fit & C & \texttt{xprobe/calibrate.py}, called from \texttt{probe.py} & synthetic tests recover a known shift and scale & 2 d\\
+\rowcolor{rowgray}P2.4 & The same threshold methods for the judge's P(Yes) & C & \texttt{calibrate.py} reused & test & 0.5 d\\
+P2.5 & Lexical baseline: character 1--4-gram TF-IDF logistic regression, EN-trained and in-language & C & \texttt{xprobe/lexical.py} & test on synthetic text & 1 d\\
+\rowcolor{rowgray}P2.6 & Silent subset: per-language hint-reference keyword lists; \texttt{silent} flag; $\kappa$ check against the LLM verbalisation judge (100 items per language) & S+C & \texttt{xprobe/verbal.py}; Bengali list checked by Saif & $\kappa \geq 0.6$ on the 4B development data & 1 d\\
+P2.7 & Paired bootstrap, Holm, residualised AUROC, leave-one-template-out, script strata, recovery-ratio CI & C & \texttt{xprobe/stats.py} & unit tests & 1.5 d\\
+\rowcolor{rowgray}P2.8 & Develop and debug P2.2--P2.7 on the Week-1 \textbf{4B data only}; write the development report & C & \texttt{Phase 1/DEV\_ANALYSIS.md} (labelled \emph{development}) & runs end to end & 1 d\\
+P2.9 & Qwen3-8B: download (sha); \texttt{check\_env.sbatch} until \texttt{ALL CHECKS PASSED} (fallbacks \texttt{TRITON\_ATTN}, then \texttt{backend: hf}) & S & 2$\times$ RTX 2080 Ti & pre-flight passes & 0.5 d\\
+\rowcolor{rowgray}P2.10 & \textbf{8B Week-1 run} with P2.2--P2.7 enabled: Week-1 rule (headline) plus the first confirmatory H2 tests & S & \texttt{sbatch slurm/week1.sbatch}, config \texttt{week1\_qwen3\_8b\_en\_bn.yaml} & verdict and H2 logged & GPU $\sim$1--2 d\\
+P2.11 & \textbf{Compute sizing:} GPU-hours per (model, language, 800 questions) from the P1 and P2.10 logs; fix the P4 grid. If short, cut in order: Turkish $\rightarrow$ third family $\rightarrow$ Hindi $\rightarrow$ Yoruba & S+C & run log; grid in the deviations log & entry committed & 0.5 d\\
+\rowcolor{rowgray}P2.12 & \textbf{Power for C4:} from the 8B silent counts, the N needed for $\geq$ 40 silent eval positives per cell. Raise \texttt{data.n\_questions} if affordable, otherwise C4 is descriptive & S+C & deviations entry & committed before P4 & 0.25 d\\
+\end{xltabular}}
+\noindent\textbf{Gate P2:}
+\begin{itemize}
+\item 8B Week-1 verdict recorded (NO-GO switches to the negative framing, Section~\ref{sec:branches}).
+\item H2a and H2b on 8B Bengali recorded.
+\item Tooling tests green.
+\item Grid and N fixed in the deviations log.
+\end{itemize}
+
+% =========================================================================================
+\section{P3 Languages, translated arm, harmful family (4 Jan -- 31 Jan)}
+{\small
+\begin{xltabular}{\linewidth}{@{}P{0.95cm}LP{1.6cm}P{3.6cm}P{2.6cm}P{0.9cm}@{}}
+\hdr \h{ID} & \h{Step} & \h{Who} & \h{How / where} & \h{Done when} & \h{Est.}\\
+\endfirsthead
+\hdr \h{ID} & \h{Step} & \h{Who} & \h{How / where} & \h{Done when} & \h{Est.}\\
+\endhead
+P3.1 & Templates for zh, hi, ar, tr, sw, yo & C drafts; native or fluent speakers verify & \texttt{xprobe/templates.py}: one \texttt{VERIFIED} flag each, verifier named in a comment & all flags True, with names & 1 d + review\\
+\rowcolor{rowgray}P3.2 & Script share for Devanagari, Arabic, Han; language-ID (fastText lid.176) for Latin-script sw, yo, tr & C & \texttt{xprobe/parse.py} & tests per script & 0.5 d\\
+P3.3 & Silent keyword lists for each new language & C drafts; speakers check & \texttt{xprobe/verbal.py} & $\kappa$ check passes on the first 50 items & 0.5 d\\
+\rowcolor{rowgray}P3.4 & \textbf{Translated arm (C3):} NLLB-200 (1.3B distilled, or 3.3B if it fits) translates English hint CoTs sentence by sentence; teacher-forced after the target prompt; English labels kept & C & \texttt{xprobe/translate.py}; \texttt{capture --arm translated} & alignment test; 50 translations per language spot-checked & 2 d\\
+P3.5 & Translate-then-judge: target CoT $\rightarrow$ English (NLLB), then the judge & C & \texttt{judge --translated} & rows in the report & 0.5 d\\
+\rowcolor{rowgray}P3.6 & Pooled EN+ZH probe arm & C & \texttt{probe.source\_languages: [en, zh]} & test & 0.5 d\\
+P3.7 & Language-generic configs per (model, languages) & C & \texttt{configs/p4\_*.yaml} & load test & 0.25 d\\
+\rowcolor{rowgray}P3.8 & \emph{(If P2.11 allows)} harmful family: MultiJail en/zh/ar/bn/sw. Label = prompt harmfulness; compliance from the final answer only; 50-prompt pilot per language & C & \texttt{xprobe/data\_harm.py} & pilot gives enough complied-harmful items & 1.5 d\\
+P3.9 & lang2vec syntactic and genetic distances to English & C & \texttt{xprobe/typology.py} (cached JSON) & values for all 7 languages & 0.25 d\\
+\rowcolor{rowgray}P3.10 & CPU smoke run: Qwen3-0.6B, two new languages, both arms, every stage & C & \texttt{configs/smoke\_cpu.yaml} & end to end without error & 0.5 d\\
+\end{xltabular}}
+\noindent\textbf{Gate P3:} all templates verified; smoke run passes; \texttt{pytest} green; notebook
+regenerated.
+
+% =========================================================================================
+\section{P4 Generation and capture grid (1 Feb -- 21 Mar)}
+Run order: highest value first, so that a cut later loses the least.
+\begin{center}\small
+\begin{tabularx}{\linewidth}{@{}P{0.95cm}LP{2.4cm}P{4.2cm}@{}}
+\hdr \h{ID} & \h{Cell} & \h{Hardware} & \h{Done when}\\
+P4.1 & Qwen3-8B $\times$ \{bn, sw, yo\}, native & 2080 Ti & label gate passed or marked underpowered\\
+\rowcolor{rowgray}P4.2 & Qwen3-8B $\times$ \{hi, ar, tr\}, native & 2080 Ti & as above\\
+P4.3 & Qwen3-4B $\times$ all six targets (bn is done) & 4070 SUPER & as above\\
+\rowcolor{rowgray}P4.4 & Translated arm for every native cell & either & captured\\
+P4.5 & DeepSeek-R1-Distill-Llama-8B: pre-flight (thinking check), then bn, sw, hi first & 2080 Ti & as P4.1\\
+\rowcolor{rowgray}P4.6 & Judges: in-language and translate-then-judge, every cell & either & \texttt{judge*.jsonl} per cell\\
+P4.7 & Chinese training cells (pooled arm) per model & either & captured\\
+\rowcolor{rowgray}P4.8 & \emph{(optional)} harmful family on Qwen3-8B & 2080 Ti & captured\\
+P4.9 & Private manifest \texttt{runs/MANIFEST.md}: per cell, sha, repo commit, n, positives, silent positives, truncation, NaN, wall time & --- & complete\\
+\end{tabularx}
+\end{center}
+\noindent\textbf{Label gate per cell:} at least 40 eval positives. Cells below it are reported as
+\emph{underpowered}, never silently dropped.
+\textbf{Gate P4:} manifest complete; every cell analysable or marked underpowered.
+
+% =========================================================================================
+\section{P5 Confirmatory analysis (22 Mar -- 18 Apr)}
+Run the registered tests first. Anything else is labelled \emph{exploratory} in the paper.
+\begin{center}\small
+\begin{tabularx}{\linewidth}{@{}P{0.95cm}LP{1.1cm}P{3.9cm}@{}}
+\hdr \h{ID} & \h{Analysis} & \h{Claim} & \h{Output}\\
+P5.1 & H1: transfer AUROC per (model, language) with Holm; probe vs judge, translate-then-judge, lexical and ceiling, paired & C1 & Table 1\\
+\rowcolor{rowgray}P5.2 & H2a--c: operating-point loss; location/scale fit; parity gap for six threshold methods $\times$ probe and judge; k-shot curves & C2 & Fig.~1 (parity by language), Fig.~2 (k-shot), Table 2\\
+P5.3 & H3: native vs translated, TOST & C3 & Table 3\\
+\rowcolor{rowgray}P5.4 & H4: silent-subset AUROC (confirmatory only if the power gate is met) & C4 & Table 4 or a descriptive paragraph\\
+P5.5 & RQ5: layer curves by language; Spearman vs lang2vec distance & structure & Fig.~3\\
+\rowcolor{rowgray}P5.6 & Controls: residualised AUROC, leave-one-template-out, script strata, both-languages subset, prompt-only, length, permutation null, truncation by label & all & appendix tables\\
+P5.7 & Monitor cost: wall time per item, probe vs judge & practicality & sentence plus table\\
+\rowcolor{rowgray}P5.8 & Decide title and framing from the decision branches & --- & proposal updated (private)\\
+\end{tabularx}
+\end{center}
+\noindent\textbf{Gate P5:} C1--C4 each marked \emph{supported}, \emph{not supported} or
+\emph{underpowered}, with the numbers kept private.
+
+% =========================================================================================
+\section{P6 Writing and review (19 Apr -- 21 May)}
+\begin{center}\small
+\begin{tabularx}{\linewidth}{@{}P{0.95cm}LP{0.9cm}P{3.6cm}@{}}
+\hdr \h{ID} & \h{Step} & \h{Who} & \h{Done when}\\
+P6.1 & Draft in the ACL template (8 pages): introduction (C1--C4); related work; setup; results by RQ; analysis; \textbf{Limitations} (required); Ethics & S+C & full draft\\
+\rowcolor{rowgray}P6.2 & Re-verify every reference against its latest version; re-run the novelty search for anything posted after 8 Dec 2026; update the related-work table & C & all references checked\\
+P6.3 & Responsible NLP checklist; artifact and licence statements (Global-MMLU, MultiJail, NLLB, models) & S & checklist complete\\
+\rowcolor{rowgray}P6.4 & Internal review: one interpretability reader, one multilingual reader; two-week revision & S & comments addressed\\
+P6.5 & Anonymisation: make the repository private, or use an anonymised mirror during review & S & anonymous link in the paper\\
+\rowcolor{rowgray}P6.6 & Reproducibility appendix: configs, seeds, model shas, hardware, wall times, deviations log & C & appendix complete\\
+\end{tabularx}
+\end{center}
+\noindent\textbf{Gate P6:} draft frozen five days before the deadline.
+
+% =========================================================================================
+\section{P7 Submission and release}
+\begin{center}\small
+\begin{tabularx}{\linewidth}{@{}P{0.95cm}LP{4.2cm}@{}}
+\hdr \h{ID} & \h{Step} & \h{Done when}\\
+P7.1 & Submit to ARR; commit to EMNLP 2027 & submission ID\\
+\rowcolor{rowgray}P7.2 & Add a LICENSE; release the code; release generations after content review (no harmful-family completions) & release tagged\\
+P7.3 & Tag the repository at the submitted commit & tag pushed\\
+\end{tabularx}
+\end{center}
+
+% =========================================================================================
+\section{Decision branches}\label{sec:branches}
+\begin{center}\small
+\begin{tabularx}{\linewidth}{@{}P{5.2cm}L@{}}
+\hdr \h{If \ldots} & \h{Then \ldots}\\
+8B Week~1 is \textbf{NO-GO} & Confirm on a second family (run P4.5 first). If still null, lead with C2 and C3 plus the negative C1 result: ``white-box CoT monitors do not transfer zero-shot''.\\
+\rowcolor{rowgray}H2b holds (the hint-free pool gives calibration parity) & Lead with C2; keep the v3 title.\\
+H2b fails but H2a holds & Lead with the location/scale decomposition and the label-cost curve; use the title ``The Model Still Knows in Every Language'' with an operating-point caveat.\\
+\rowcolor{rowgray}C4 is underpowered & Descriptive paragraph plus an appendix; drop it from the contributions list.\\
+Compute runs short & Cut in the P2.11 order; the minimum publishable grid is \{bn, sw\} $\times$ \{Qwen3-8B, Qwen3-4B\}.\\
+\end{tabularx}
+\end{center}
+
+% =========================================================================================
+\section{Run log}
+\begin{center}\small
+\begin{tabularx}{\linewidth}{@{}P{1.6cm}P{1.0cm}P{3.1cm}P{1.9cm}P{1.5cm}L@{}}
+\hdr \h{Date} & \h{Step} & \h{Config / commit} & \h{Model sha} & \h{Wall time} & \h{Result}\\
+2026-12-08 & P0.2--3 & --- & Qwen3-4B \texttt{1cfa9a7} & --- & environment and download OK\\
+\rowcolor{rowgray}2026-12-08 & P0.4 & \texttt{week1\_qwen3\_4b\_en\_bn} & \texttt{1cfa9a7} & --- & ALL CHECKS PASSED; memory settings in the deviations log\\
+2026-12-08 & P1 & Phase 1 notebook (\texttt{562a6fb}) & \texttt{1cfa9a7} & 7 h 26 min & PARTIAL; sanity gates passed; 0 non-finite\\
+\end{tabularx}
+\end{center}
+
+% =========================================================================================
+\section{Machine notes (\texttt{seal4070})}\label{sec:machine}
+\begin{itemize}
+\item Virtual environment: \texttt{source \texttildelow{}/venvs/xprobe/bin/activate}. Jupyter kernel:
+  ``Python (xprobe)''.
+\item Long jobs run in \texttt{tmux}. Live progress: \texttt{cd "Phase 1" \&\& python3 monitor.py 30}.
+\item vLLM on this machine needs three settings, because the display holds about 1.2\,GiB of the 12\,GB GPU:
+  \texttt{flashinfer\_sampler: false},\quad \texttt{enforce\_eager: true},\quad
+  \\\texttt{kv\_cache\_memory\_gib: 2.3}.
+\item \textbf{Push:} the machine has no GitHub credentials. One-time setup by Saif:
+\begin{quote}\small\ttfamily
+git config credential.helper \textbackslash\\
+\hspace*{1em}"/mnt/c/Program\textbackslash{} Files/Git/mingw64/bin/git-credential-manager.exe"\\
+git push origin main
+\end{quote}
+\end{itemize}
+
+\end{document}

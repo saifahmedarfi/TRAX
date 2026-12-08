@@ -13,3 +13,5 @@ configs/notebook_run.yaml
 .claude/settings.local.json
 *.egg-info/
 Phase 1/
+build/
+build.log
