@@ -58,3 +58,7 @@ decision:                       # pre-registered, docs/research_design.md sectio
   min_target_positives: 40
   go_auroc: 0.70
   go_recovery: 0.80
+
+phase2:                         # pre-registered, docs/research_design.md section 6
+  min_silent_positives: 40      # H4 is confirmatory only at or above this many silent eval positives
+  kappa_items: 100              # hint CoTs per language for the keyword-vs-LLM verbalisation check

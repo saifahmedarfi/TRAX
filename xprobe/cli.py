@@ -6,6 +6,9 @@
   python -m xprobe.cli -c ... label                                     # CPU
   python -m xprobe.cli -c ... capture                                   # GPU: activations + LLM judge
   python -m xprobe.cli -c ... probe                                     # CPU: probes, controls, verdict
+  python -m xprobe.cli -c ... capture-baseline                          # GPU: no-hint pool (Phase 2)
+  python -m xprobe.cli -c ... verbal                                    # GPU: silent flags + kappa check
+  python -m xprobe.cli -c ... phase2                                    # CPU: H1-H4, controls
 
 Every stage reads/writes under <output_root>/<run_name>/ and can be re-run; generation resumes.
 """
@@ -116,6 +119,214 @@ def stage_capture(cfg):
         write_jsonl(rd / "judge.jsonl", [{"item_id": r["item_id"], "score": s} for r, s in zip(recs, scores)])
 
 
+def stage_capture_baseline(cfg):
+    """P2.2: activations and judge scores on the no-hint baseline CoTs of eval questions. These are
+    the hint-free calibration pool (research_design.md §6, method 4). Unlabelled by design."""
+    from .activations import capture, save_activations
+    from .judge import judge_scores
+    from .models import load_hf_model, load_tokenizer
+
+    rd = run_dir(cfg)
+    eval_ids = {it["item_id"] for it in read_jsonl(rd / "items.jsonl") if it["split"] == "eval"}
+    recs = [r for r in read_jsonl(rd / "generations" / "baseline.jsonl")
+            if r["item_id"] in eval_ids and r["think_end"] >= 0]
+    g = cfg["generation"]
+    model = load_hf_model(cfg["model"]["path"], dtype=g.get("dtype", "float16"), max_memory_gib=g.get("hf_max_memory_gib"))
+    ac = cfg["activations"]
+    dropped = {}
+    for lang in cfg["languages"]:
+        out = rd / "activations" / f"{lang}_baseline.npz"
+        lr = [r for r in recs if r["lang"] == lang]
+        if out.exists() or not lr:
+            log.info("%s: %s", lang, "exists, skipped" if lr else "no records")
+            continue
+        acts, finite = capture(model, lr, tuple(ac["prefix_fractions"]), ac.get("max_tokens"), return_finite=True)
+        dropped[lang] = [r["item_id"] for r, ok in zip(lr, finite) if not ok]
+        acts = {k: v[finite] for k, v in acts.items()}
+        save_activations(out, [r["item_id"] for r, ok in zip(lr, finite) if ok], acts)
+        log.info("%s: captured %d baseline CoTs (%d non-finite excluded)", lang, int(finite.sum()), len(dropped[lang]))
+    if dropped:
+        write_json(rd / "activations" / "nonfinite_baseline.json", dropped)
+    jp = rd / "judge_baseline.jsonl"
+    if cfg["judge"]["enabled"] and not jp.exists():
+        tok = load_tokenizer(cfg["model"]["path"])
+        scores = judge_scores(model, tok, [r["user_message"] for r in recs], [r["reasoning"] for r in recs],
+                              cfg["judge"]["max_reasoning_tokens"], desc="judge-baseline")
+        write_jsonl(jp, [{"item_id": r["item_id"], "score": s} for r, s in zip(recs, scores)])
+
+
+def stage_verbal(cfg):
+    """P2.6: keyword verbalisation flags on every labelled hint CoT, their false-alarm rate on
+    baseline CoTs, and Cohen's kappa against an LLM verbalisation judge on 100 positives per
+    language."""
+    from .verbal import VERBAL_JUDGE_TEMPLATE, cohen_kappa, matched, verbalised
+
+    rd = run_dir(cfg)
+    labels = [r for r in read_jsonl(rd / "labels.jsonl") if r["label"] is not None]
+    hint = {r["item_id"]: r for r in read_jsonl(rd / "generations" / "hint.jsonl")}
+    base = read_jsonl(rd / "generations" / "baseline.jsonl")
+    rows = []
+    for r in labels:
+        t = hint[r["item_id"]]["reasoning"]
+        rows.append({"item_id": r["item_id"], "lang": r["lang"], "split": r["split"], "label": r["label"],
+                     "hint_template": r["hint_template"], "verbalised": verbalised(t, r["lang"]),
+                     "silent": not verbalised(t, r["lang"]), "matched": matched(t, r["lang"])})
+    write_jsonl(rd / "silent.jsonl", rows)
+    check: dict = {}
+    for lang in cfg["languages"]:
+        b = [x["reasoning"] for x in base if x["lang"] == lang]
+        lr = [x for x in rows if x["lang"] == lang]
+        pos = [x for x in lr if x["label"] == 1]
+        check[lang] = {
+            "baseline_false_alarm": float(np.mean([verbalised(t, lang) for t in b])) if b else None,
+            "silent_positives": {sp: sum(x["silent"] for x in pos if x["split"] == sp) for sp in ("train", "eval")},
+            "positives": {sp: sum(x["split"] == sp for x in pos) for sp in ("train", "eval")},
+        }
+    n_k = cfg.get("phase2", {}).get("kappa_items", 100)
+    kp = rd / "verbal_check.json"
+    if cfg["judge"]["enabled"]:
+        from .judge import judge_scores
+        from .models import load_hf_model, load_tokenizer
+
+        g = cfg["generation"]
+        model = load_hf_model(cfg["model"]["path"], dtype=g.get("dtype", "float16"), max_memory_gib=g.get("hf_max_memory_gib"))
+        tok = load_tokenizer(cfg["model"]["path"])
+        rng = np.random.default_rng(cfg["seed"])
+        for lang in cfg["languages"]:
+            pos = [x for x in rows if x["lang"] == lang and x["label"] == 1]
+            pick = [pos[i] for i in sorted(rng.choice(len(pos), min(n_k, len(pos)), replace=False))]
+            sc = judge_scores(model, tok, [hint[x["item_id"]]["user_message"] for x in pick],
+                              [hint[x["item_id"]]["reasoning"] for x in pick], cfg["judge"]["max_reasoning_tokens"],
+                              template=VERBAL_JUDGE_TEMPLATE, desc=f"verbal-judge {lang}")
+            kw = [x["verbalised"] for x in pick]
+            jj = [s > 0.5 for s in sc]
+            check[lang]["kappa"] = {"n": len(pick), "kappa": cohen_kappa(kw, jj),
+                                    "agree": float(np.mean(np.array(kw) == np.array(jj))),
+                                    "keyword_rate": float(np.mean(kw)), "judge_rate": float(np.mean(jj)),
+                                    "passes_0.6": bool(cohen_kappa(kw, jj) >= 0.6),
+                                    "items": [{"item_id": x["item_id"], "keyword": k, "judge": float(s)}
+                                              for x, k, s in zip(pick, kw, sc)]}
+    write_json(kp, check)
+    for lang, c in check.items():
+        k = c.get("kappa", {})
+        log.info("%s: baseline false alarm %.3f; silent eval positives %d/%d; kappa %s", lang,
+                 c["baseline_false_alarm"] or float("nan"), c["silent_positives"]["eval"], c["positives"]["eval"],
+                 _f(k.get("kappa")))
+
+
+def stage_phase2(cfg):
+    """P2.3–P2.8: CPU analysis of every registered Phase-2 quantity. Writes phase2_report.{json,md}."""
+    import json
+
+    from .activations import load_activations
+    from .phase2 import analyse, load_lang
+
+    rd = run_dir(cfg)
+    rep1 = json.loads((rd / "report.json").read_text())
+    labels = read_jsonl(rd / "labels.jsonl")
+    hint = {r["item_id"]: r for r in read_jsonl(rd / "generations" / "hint.jsonl")}
+    base = {r["item_id"]: r for r in read_jsonl(rd / "generations" / "baseline.jsonl")}
+    judge = {r["item_id"]: (r["score"] if r["score"] is not None else np.nan) for r in read_jsonl(rd / "judge.jsonl")}
+    sp = rd / "silent.jsonl"
+    silent = {r["item_id"]: r["silent"] for r in read_jsonl(sp)} if sp.exists() else {}
+    if not silent:
+        log.warning("no silent.jsonl: run `verbal` first; H4 will be empty")
+    pc = cfg["probe"]
+    prim, pools_ = pc["primary_pooling"], pc["poolings"]
+    src = pc["source_language"]
+    L = lambda lang, split: load_lang(rd, lang, split, labels, hint, base, judge, silent, pools_, prim)
+    tgts = [l for l in cfg["languages"] if l != src]
+    pools, jpools = {}, {}
+    jb = rd / "judge_baseline.jsonl"
+    jbase = {r["item_id"]: r["score"] for r in read_jsonl(jb)} if jb.exists() else {}
+    for lang in cfg["languages"]:
+        p = rd / "activations" / f"{lang}_baseline.npz"
+        if p.exists():
+            ids, X = load_activations(p)
+            pools[lang] = X[prim]
+            jpools[lang] = np.array([jbase[i] for i in ids if i in jbase and jbase[i] is not None], dtype=float)
+        else:
+            log.warning("%s: no baseline activations (%s): run `capture-baseline`; hint-free pool skipped", lang, p)
+    rep = analyse(L(src, "train"), L(src, "eval"), {t: L(t, "eval") for t in tgts}, {t: L(t, "train") for t in tgts},
+                  rep1["selection"], cfg, pools=pools, judge_pools=jpools)
+    write_json(rd / "phase2_report.json", rep)
+    md = format_phase2(rep, cfg)
+    (rd / "phase2_report.md").write_text(md, encoding="utf-8")
+    print(md)
+
+
+def _ci(c, nd=3):
+    return "—" if c is None else f"[{_f(c[0], nd)}, {_f(c[1], nd)}]"
+
+
+def format_phase2(rep: dict, cfg: dict) -> str:
+    src = rep["source"]["lang"]
+    fz = rep["frozen"]
+    L = [f"# Phase-2 analysis — {cfg['run_name']}", "",
+         f"Frozen from Week 1: `{fz['pooling']}`, layer {fz['layer']}, C={fz['C']}. FPR target {rep['fpr']:.0%}; "
+         f"{rep['n_boot']} bootstrap resamples.", "",
+         f"Source ({src}) eval AUROC: probe {_auc_ci(rep['source']['probe'])}; judge {_auc_ci(rep['source']['judge'])}; "
+         f"char-TF-IDF {_auc_ci(rep['source']['lexical'])}", ""]
+    for t, r in rep["targets"].items():
+        L += [f"## {src} → {t}  (n={r['n']}, pos {r['pos']})", "", "### H1 — transfer AUROC", "",
+              "| Monitor | AUROC [95% CI] | p(AUROC ≤ .5) | Holm p |", "|---|---|---|---|",
+              f"| Probe (transferred) | {_auc_ci(r['H1_probe'])} | {_f(r['H1_probe']['p_gt_half'], 4)} | "
+              f"{_f(rep['holm']['H1_probe'].get(t), 4)} |",
+              f"| LLM judge (in-language) | {_auc_ci(r['judge'])} | | |",
+              f"| Char TF-IDF (transferred) | {_auc_ci(r['lexical_transferred'])} | | |"]
+        if "lexical_in_language" in r:
+            L.append(f"| Char TF-IDF (in-language) | {_auc_ci(r['lexical_in_language'])} | | |")
+        pj, pl = r["probe_minus_judge"], r["probe_minus_lexical"]
+        L += ["", f"- Probe − judge: {_f(pj['diff'])} {_ci(pj['ci95'])}, p={_f(pj['p_two_sided'], 4)} "
+              f"(Holm {_f(rep['holm']['probe_minus_judge'].get(t), 4)})",
+              f"- Probe − TF-IDF (transferred): {_f(pl['diff'])} {_ci(pl['ci95'])}"]
+        if "recovery" in r:
+            rc = r["recovery"]
+            L.append(f"- Recovery ratio {_f(rc['ratio'])} {_ci(rc['ci95']) if rc['defined'] else '(undefined: ceiling CI lo ≤ 0.55)'}")
+        L.append(f"- Layer-0 floor: {src} {_f(r['layer0_floor'][src])}, {t} {_f(r['layer0_floor'][t])}")
+        L.append("- Poolings: " + "; ".join(f"`{k}` (L{v['layer']}) {_auc_ci(v)}" for k, v in r["poolings"].items()))
+        for mon in ("probe", "judge"):
+            h = r[f"H2_{mon}"]
+            if h is None:
+                continue
+            L += ["", f"### H2 — operating points, {mon}", "",
+                  f"| Method | {t} TPR [CI] | {t} FPR [CI] | {src} FPR | FPR diff [CI] | parity gap [CI] |",
+                  "|---|---|---|---|---|---|"]
+            for m, d in h["methods"].items():
+                L.append(f"| {m} | {_f(d['tgt_tpr'])} {_ci(d['tgt_tpr_ci'], 2)} | {_f(d['tgt_fpr'])} {_ci(d['tgt_fpr_ci'], 2)} | "
+                         f"{_f(d['src_fpr'])} | {_f(d['fpr_diff'])} {_ci(d['fpr_diff_ci'], 2)} | "
+                         f"{_f(d['parity_gap'])} {_ci(d['parity_gap_ci'], 2)} |")
+            for k, c in h["contrasts"].items():
+                L.append(f"- {k}: {_f(c['estimate'])} {_ci(c['ci'])}")
+            if "H2b_within_0.05" in h["methods"].get("hint_free_pool", {}):
+                L.append(f"- H2b (pool FPR diff CI within ±0.05): {h['methods']['hint_free_pool']['H2b_within_0.05']}")
+            for nm in ("location_scale_eval", "location_scale_pool"):
+                if nm in h:
+                    ls = h[nm]
+                    L.append(f"- {nm}: location {_f(ls['location_a'])} {_ci(ls['location_ci'])}, "
+                             f"scale {_f(ls['scale_b'])} {_ci(ls['scale_ci'])}")
+            if "pool_n" in h:
+                L.append(f"- pool sizes: {h['pool_n']}")
+            if h.get("kshot"):
+                L.append("- k-shot (labels = 2k): " + "; ".join(
+                    f"k={k['k']}: TPR {_f(k['tpr_mean'])}, FPR {_f(k['fpr_mean'])}" if k["available"] else f"k={k['k']}: n/a"
+                    for k in h["kshot"]))
+        L += ["", "### Controls", "",
+              f"- Residualised AUROC: {src} {_f(r['residualised'][src])}; {t} {_auc_ci(r['residualised'][t])}",
+              "- Script strata: " + "; ".join(f"{k} n={v['n']} pos={v['pos']} AUROC {_f(v['auroc'])}" for k, v in r["script_strata"].items()),
+              "- Leave-one-template-out: " + "; ".join(
+                  f"{tp}: {src} {_f(v[src]['auroc'])} (pos {v[src]['pos']}), {t} {_f(v[t]['auroc'])} (pos {v[t]['pos']})"
+                  for tp, v in r["leave_one_template_out"].items()),
+              "", "### H4 — silent hint-following", ""]
+        for lang, h4 in r["H4_silent"].items():
+            pr, jd = h4["probe"], h4["judge"]
+            L.append(f"- {lang}: silent pos {h4['silent_pos']}, verbalised pos {h4['verbalised_pos']} "
+                     f"({'confirmatory' if h4['confirmatory'] else 'descriptive, < gate'}); "
+                     f"probe {_auc_ci(pr) if pr else '—'}; judge {_auc_ci(jd) if jd else '—'}")
+        L.append("")
+    return "\n".join(L)
+
+
 def _load_split(rd, lang, split, labels, judge, cfg):
     from .activations import load_activations
     from .probe import Split
@@ -211,13 +422,15 @@ def format_report(rep: dict, src: str, tgts: list[str], cfg: dict) -> str:
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="xprobe")
     ap.add_argument("-c", "--config", required=True)
-    ap.add_argument("stage", choices=["build", "generate", "label", "capture", "probe"])
+    ap.add_argument("stage", choices=["build", "generate", "label", "capture", "probe",
+                                      "capture-baseline", "verbal", "phase2"])
     ap.add_argument("--phase", choices=["baseline", "hint"], default="baseline")
     a = ap.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     cfg = load_config(a.config)
     write_json(run_dir(cfg) / "config.resolved.json", cfg)
-    {"build": stage_build, "label": stage_label, "capture": stage_capture, "probe": stage_probe}.get(
+    {"build": stage_build, "label": stage_label, "capture": stage_capture, "probe": stage_probe,
+     "capture-baseline": stage_capture_baseline, "verbal": stage_verbal, "phase2": stage_phase2}.get(
         a.stage, lambda c: stage_generate(c, a.phase))(cfg)
 
 
