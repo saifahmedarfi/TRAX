@@ -36,7 +36,7 @@ Columns used in every phase table:
 |---|---|---|---|---|
 | P0 | Setup and pre-flight | Dec 7–8 | env, templates, pre-flight | ✅ done (P0.5–P0.7 open) |
 | P1 | Week-1 falsification, Qwen3-4B EN→BN | Dec 8 | pre-registered verdict | ✅ **PARTIAL** |
-| P2 | Register and build C2/C4 tooling; 8B headline replication | Dec 9 – Jan 3 | 8B verdict, tooling tested, grid fixed | 🟡 started 2026-12-08 (P2.1–P2.7 code done) |
+| P2 | Register and build C2/C4 tooling; 8B headline replication | Dec 9 – Jan 3 | 8B verdict, tooling tested, grid fixed | 🟡 started 2026-12-08 (P2.1–P2.8 done; D1–D3 open) |
 | P3 | Languages, translated arm, baselines, harmful family | Jan 4 – Jan 31 | smoke run passes, all templates verified | ⬜ |
 | P4 | Generation and capture grid | Feb 1 – Mar 21 | manifest complete | ⬜ |
 | P5 | Confirmatory analysis H1–H4, RQ5 | Mar 22 – Apr 18 | each claim marked supported / not / underpowered | ⬜ |
@@ -90,7 +90,7 @@ of H2 (C2).
 | P2.5 | Lexical baseline: character 1–4-gram TF-IDF logistic regression, EN-trained (transferred) and in-language | C | `xprobe/lexical.py` | report rows | test on synthetic text | ✅ code 2026-12-08 |
 | P2.6 | Silent-subset tooling: per-language hint-reference keyword lists, `silent` flag per item, κ check against the LLM verbalisation judge (100 items per language) | S+C | `xprobe/verbal.py`, `xprobe.cli verbal`; Bengali list checked by Saif | `silent.jsonl`, `verbal_check.json` (subset only, never a label) | κ ≥ 0.6 on the 4B development data | 🟡 code done; Bengali list awaits Saif's check |
 | P2.7 | Paired bootstrap (probe − judge, method − method), Holm, residualised AUROC, leave-one-template-out, script strata, recovery-ratio CI | C | `xprobe/stats.py` | report sections | unit tests | ✅ code 2026-12-08 |
-| P2.8 | Develop and debug P2.2–P2.7 on Week-1 **4B data only**; write the 4B development report | C | `Phase 1/` re-analysis, labelled *development* | `Phase 1/DEV_ANALYSIS.md` | runs end to end | 1 d |
+| P2.8 | Develop and debug P2.2–P2.7 on Week-1 **4B data only**; write the 4B development report | C | `Phase 1/` re-analysis, labelled *development* | `Phase 1/DEV_ANALYSIS.md` | runs end to end | ✅ 2026-12-08; decisions D1–D3 open before P2.10 |
 | P2.9 | Qwen3-8B: download (sha), `check_env.sbatch` to `ALL CHECKS PASSED` (fallbacks: `TRITON_ATTN`, then `backend: hf`) | S | 2× 2080 Ti | log | pre-flight passes | 0.5 d |
 | P2.10 | **8B Week-1 run** with P2.2–P2.7 enabled: Week-1 rule (headline) plus the first confirmatory H2 tests | S | `sbatch slurm/week1.sbatch` with `week1_qwen3_8b_en_bn.yaml` | `Phase 2/` run and report | verdict and H2 results logged | GPU ~1–2 days |
 | P2.11 | **Compute sizing:** GPU-hours per (model, language, 800 questions) from the P1 and P2.10 logs. Fix the P4 grid. If short, cut in this order: Turkish → third family → Hindi → Yoruba | S+C | run log | grid table in §5 | deviations entry committed | 0.5 d |
