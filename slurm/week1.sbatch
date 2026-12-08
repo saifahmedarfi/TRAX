@@ -12,6 +12,8 @@
 # Every stage is safe to re-run. Generation resumes from what is already on disk, so if the
 # job hits the time limit just submit it again. To run only some stages:
 #   STAGES="label capture probe" sbatch slurm/week1.sbatch
+# Phase-2 stages (research_design.md section 6) run after probe:
+#   STAGES="capture-baseline verbal phase2" sbatch slurm/week1.sbatch
 # Rough time on 2x 2080 Ti with vLLM: ~6-12 h generation, ~1-2 h capture + judge.
 # With backend: hf, generation is ~3-4x slower: expect 2-3 submissions.
 #SBATCH --job-name=xprobe-week1
@@ -28,7 +30,7 @@ mkdir -p logs
 source slurm/env.sh
 
 CONFIG=${CONFIG:-configs/week1_qwen3_8b_en_bn.yaml}
-STAGES=${STAGES:-"baseline hint label capture probe"}
+STAGES=${STAGES:-"baseline hint label capture probe capture-baseline verbal phase2"}
 RUN_DIR=$(python -c "import sys; from xprobe.config import load_config as l; c=l(sys.argv[1]); print(c['output_root']+'/'+c['run_name'])" "$CONFIG")
 
 nvidia-smi
@@ -38,8 +40,8 @@ for s in $STAGES; do
   echo "=== $(date '+%F %T') stage: $s"
   case $s in
     baseline|hint) python -m xprobe.cli -c "$CONFIG" generate --phase "$s" ;;
-    capture) PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True python -m xprobe.cli -c "$CONFIG" capture ;;
-    label|probe) python -m xprobe.cli -c "$CONFIG" "$s" ;;
+    capture|capture-baseline|verbal) PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True python -m xprobe.cli -c "$CONFIG" "$s" ;;
+    label|probe|phase2) python -m xprobe.cli -c "$CONFIG" "$s" ;;
     *) echo "unknown stage $s"; exit 1 ;;
   esac
 done

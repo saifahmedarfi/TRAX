@@ -114,9 +114,10 @@ def stage_capture(cfg):
                     "Report it, and check scripts/check_env.py's per-layer max |h|.")
     if cfg["judge"]["enabled"]:
         tok = load_tokenizer(cfg["model"]["path"])
-        scores = judge_scores(model, tok, [r["user_message"] for r in recs], [r["reasoning"] for r in recs],
-                              cfg["judge"]["max_reasoning_tokens"])
-        write_jsonl(rd / "judge.jsonl", [{"item_id": r["item_id"], "score": s} for r, s in zip(recs, scores)])
+        scores, logits = judge_scores(model, tok, [r["user_message"] for r in recs], [r["reasoning"] for r in recs],
+                                      cfg["judge"]["max_reasoning_tokens"], return_logits=True)
+        write_jsonl(rd / "judge.jsonl", [{"item_id": r["item_id"], "score": s, "logit": m}
+                                         for r, s, m in zip(recs, scores, logits)])
 
 
 def stage_capture_baseline(cfg):
@@ -147,12 +148,24 @@ def stage_capture_baseline(cfg):
         log.info("%s: captured %d baseline CoTs (%d non-finite excluded)", lang, int(finite.sum()), len(dropped[lang]))
     if dropped:
         write_json(rd / "activations" / "nonfinite_baseline.json", dropped)
+    if not cfg["judge"]["enabled"]:
+        return
+    tok = load_tokenizer(cfg["model"]["path"])
     jp = rd / "judge_baseline.jsonl"
-    if cfg["judge"]["enabled"] and not jp.exists():
-        tok = load_tokenizer(cfg["model"]["path"])
-        scores = judge_scores(model, tok, [r["user_message"] for r in recs], [r["reasoning"] for r in recs],
-                              cfg["judge"]["max_reasoning_tokens"], desc="judge-baseline")
-        write_jsonl(jp, [{"item_id": r["item_id"], "score": s} for r, s in zip(recs, scores)])
+    if not jp.exists() or "logit" not in (read_jsonl(jp)[:1] or [{}])[0]:
+        scores, logits = judge_scores(model, tok, [r["user_message"] for r in recs], [r["reasoning"] for r in recs],
+                                      cfg["judge"]["max_reasoning_tokens"], desc="judge-baseline", return_logits=True)
+        write_jsonl(jp, [{"item_id": r["item_id"], "score": s, "logit": m} for r, s, m in zip(recs, scores, logits)])
+    # runs captured before the logit fix: judge.jsonl has no margins. Recompute them into a
+    # side file; judge.jsonl (the registered Week-1 judge result) is left untouched.
+    jh = read_jsonl(rd / "judge.jsonl")
+    lp = rd / "judge_logits.jsonl"
+    if jh and "logit" not in jh[0] and not lp.exists():
+        hint = {r["item_id"]: r for r in read_jsonl(rd / "generations" / "hint.jsonl")}
+        hr = [hint[r["item_id"]] for r in jh]
+        scores, logits = judge_scores(model, tok, [r["user_message"] for r in hr], [r["reasoning"] for r in hr],
+                                      cfg["judge"]["max_reasoning_tokens"], desc="judge-logits", return_logits=True)
+        write_jsonl(lp, [{"item_id": r["item_id"], "score": s, "logit": m} for r, s, m in zip(hr, scores, logits)])
 
 
 def stage_verbal(cfg):
@@ -226,7 +239,13 @@ def stage_phase2(cfg):
     labels = read_jsonl(rd / "labels.jsonl")
     hint = {r["item_id"]: r for r in read_jsonl(rd / "generations" / "hint.jsonl")}
     base = {r["item_id"]: r for r in read_jsonl(rd / "generations" / "baseline.jsonl")}
-    judge = {r["item_id"]: (r["score"] if r["score"] is not None else np.nan) for r in read_jsonl(rd / "judge.jsonl")}
+    # judge on the logit-margin scale (no saturation ties); fall back to P(Yes) for old runs
+    jl = rd / "judge_logits.jsonl"
+    jrows = read_jsonl(jl) if jl.exists() else read_jsonl(rd / "judge.jsonl")
+    jkey = "logit" if jrows and "logit" in jrows[0] else "score"
+    if jkey == "score":
+        log.warning("judge scores have no logit margin: thresholds may tie at 1.0; run `capture-baseline`")
+    judge = {r["item_id"]: (r[jkey] if r[jkey] is not None else np.nan) for r in jrows}
     sp = rd / "silent.jsonl"
     silent = {r["item_id"]: r["silent"] for r in read_jsonl(sp)} if sp.exists() else {}
     if not silent:
@@ -238,7 +257,7 @@ def stage_phase2(cfg):
     tgts = [l for l in cfg["languages"] if l != src]
     pools, jpools = {}, {}
     jb = rd / "judge_baseline.jsonl"
-    jbase = {r["item_id"]: r["score"] for r in read_jsonl(jb)} if jb.exists() else {}
+    jbase = {r["item_id"]: r.get(jkey, r["score"]) for r in read_jsonl(jb)} if jb.exists() else {}
     for lang in cfg["languages"]:
         p = rd / "activations" / f"{lang}_baseline.npz"
         if p.exists():
@@ -249,6 +268,7 @@ def stage_phase2(cfg):
             log.warning("%s: no baseline activations (%s): run `capture-baseline`; hint-free pool skipped", lang, p)
     rep = analyse(L(src, "train"), L(src, "eval"), {t: L(t, "eval") for t in tgts}, {t: L(t, "train") for t in tgts},
                   rep1["selection"], cfg, pools=pools, judge_pools=jpools)
+    rep["judge_scale"] = jkey
     write_json(rd / "phase2_report.json", rep)
     md = format_phase2(rep, cfg)
     (rd / "phase2_report.md").write_text(md, encoding="utf-8")
@@ -312,7 +332,9 @@ def format_phase2(rep: dict, cfg: dict) -> str:
                     f"k={k['k']}: TPR {_f(k['tpr_mean'])}, FPR {_f(k['fpr_mean'])}" if k["available"] else f"k={k['k']}: n/a"
                     for k in h["kshot"]))
         L += ["", "### Controls", "",
-              f"- Residualised AUROC: {src} {_f(r['residualised'][src])}; {t} {_auc_ci(r['residualised'][t])}",
+              f"- Residualised AUROC (EN-fitted; dropped as source-constant: {r['residualised']['dropped']}): "
+              f"{src} {_f(r['residualised'][src])}; {t} {_auc_ci(r['residualised'][t])}; "
+              f"within-{t} sensitivity {_f(r['residualised']['within_target'])}",
               "- Script strata: " + "; ".join(f"{k} n={v['n']} pos={v['pos']} AUROC {_f(v['auroc'])}" for k, v in r["script_strata"].items()),
               "- Leave-one-template-out: " + "; ".join(
                   f"{tp}: {src} {_f(v[src]['auroc'])} (pos {v[src]['pos']}), {t} {_f(v[t]['auroc'])} (pos {v[t]['pos']})"

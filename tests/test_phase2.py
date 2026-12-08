@@ -97,3 +97,15 @@ def test_verbal_keywords_and_kappa():
     assert not verbal.verbalised("প্রথমে আমাদের জানতে হবে", "bn")
     assert np.isclose(verbal.cohen_kappa([1, 1, 0, 0], [1, 1, 0, 0]), 1.0)
     assert np.isclose(verbal.cohen_kappa([1, 0, 1, 0], [1, 1, 0, 0]), 0.0)
+
+
+def test_residualise_drops_source_constant_covariate():
+    rng = np.random.default_rng(8)
+    n = 400
+    y = (rng.random(n) < 0.5).astype(int)
+    s_src, s_tgt = y + rng.normal(0, 0.5, n), y + rng.normal(0, 0.5, n)
+    c_src = np.column_stack([rng.normal(size=n), np.full(n, 1.0) + 1e-4 * rng.normal(size=n)])
+    c_tgt = np.column_stack([rng.normal(size=n), rng.uniform(0.9, 1.0, n)])   # varies only in target
+    _, rt, kept = stats.residualise(s_src, c_src, s_tgt, c_tgt, return_kept=True)
+    assert kept.tolist() == [True, False]
+    assert stats.auroc_test(y, rt, n_boot=20)["auroc"] > 0.85

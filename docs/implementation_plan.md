@@ -36,7 +36,7 @@ Columns used in every phase table:
 |---|---|---|---|---|
 | P0 | Setup and pre-flight | Dec 7–8 | env, templates, pre-flight | ✅ done (P0.5–P0.7 open) |
 | P1 | Week-1 falsification, Qwen3-4B EN→BN | Dec 8 | pre-registered verdict | ✅ **PARTIAL** |
-| P2 | Register and build C2/C4 tooling; 8B headline replication | Dec 9 – Jan 3 | 8B verdict, tooling tested, grid fixed | 🟡 started 2026-12-08 (P2.1 done) |
+| P2 | Register and build C2/C4 tooling; 8B headline replication | Dec 9 – Jan 3 | 8B verdict, tooling tested, grid fixed | 🟡 started 2026-12-08 (P2.1–P2.7 code done) |
 | P3 | Languages, translated arm, baselines, harmful family | Jan 4 – Jan 31 | smoke run passes, all templates verified | ⬜ |
 | P4 | Generation and capture grid | Feb 1 – Mar 21 | manifest complete | ⬜ |
 | P5 | Confirmatory analysis H1–H4, RQ5 | Mar 22 – Apr 18 | each claim marked supported / not / underpowered | ⬜ |
@@ -84,12 +84,12 @@ of H2 (C2).
 | ID | Step | Who | How / where | Output | Done when | Est. |
 |---|---|---|---|---|---|---|
 | P2.1 | **Register** H1–H4 tests, the hint-free pool, parity metric, lexical baseline, silent subset and power gate | S+C | `research_design.md` dated entry | entry committed | committed before any 8B generation | ✅ approved 2026-12-08 |
-| P2.2 | Capture activations for **baseline (no-hint) CoTs** of eval questions, all poolings | C | `xprobe/cli.py capture --include-baseline`; `activations/{lang}_baseline.npz` | npz files | unit test on the tiny model; smoke run | 1 d |
-| P2.3 | Thresholding module: raw, centring, standardisation, **hint-free pool**, k-shot curve (k ∈ {1, 2, 4, 8, 16, 32}, 200 draws); calibration parity gap with bootstrap CI; location/scale fit | C | `xprobe/calibrate.py`, called from `probe.py`; results in `report.json["calibration"]` | report section | synthetic tests with known shift and scale recover them | 2 d |
-| P2.4 | Same threshold methods for judge P(Yes) | C | `calibrate.py` reused | report section | test | 0.5 d |
-| P2.5 | Lexical baseline: character 1–4-gram TF-IDF logistic regression, EN-trained (transferred) and in-language | C | `xprobe/lexical.py` | report rows | test on synthetic text | 1 d |
-| P2.6 | Silent-subset tooling: per-language hint-reference keyword lists, `silent` flag per item, κ check against the LLM verbalisation judge (100 items per language) | S+C | `xprobe/verbal.py`; Bengali list checked by Saif | flag in `labels.jsonl` (subset only, never a label) | κ ≥ 0.6 on the 4B development data | 1 d |
-| P2.7 | Paired bootstrap (probe − judge, method − method), Holm, residualised AUROC, leave-one-template-out, script strata, recovery-ratio CI | C | `xprobe/stats.py` | report sections | unit tests | 1.5 d |
+| P2.2 | Capture activations for **baseline (no-hint) CoTs** of eval questions, all poolings | C | `xprobe.cli capture-baseline`; `activations/{lang}_baseline.npz`, `judge_baseline.jsonl` | npz files | smoke run | ✅ code 2026-12-08 |
+| P2.3 | Thresholding module: raw, centring, standardisation, **hint-free pool**, k-shot curve (k ∈ {1, 2, 4, 8, 16, 32}, 200 draws); calibration parity gap with bootstrap CI; location/scale fit | C | `xprobe/calibrate.py`, called from `xprobe.cli phase2`; results in `phase2_report.json` | report section | synthetic tests with known shift and scale recover them | ✅ code 2026-12-08 |
+| P2.4 | Same threshold methods for judge P(Yes) | C | `calibrate.py` reused | report section | test | ✅ code 2026-12-08 |
+| P2.5 | Lexical baseline: character 1–4-gram TF-IDF logistic regression, EN-trained (transferred) and in-language | C | `xprobe/lexical.py` | report rows | test on synthetic text | ✅ code 2026-12-08 |
+| P2.6 | Silent-subset tooling: per-language hint-reference keyword lists, `silent` flag per item, κ check against the LLM verbalisation judge (100 items per language) | S+C | `xprobe/verbal.py`, `xprobe.cli verbal`; Bengali list checked by Saif | `silent.jsonl`, `verbal_check.json` (subset only, never a label) | κ ≥ 0.6 on the 4B development data | 🟡 code done; Bengali list awaits Saif's check |
+| P2.7 | Paired bootstrap (probe − judge, method − method), Holm, residualised AUROC, leave-one-template-out, script strata, recovery-ratio CI | C | `xprobe/stats.py` | report sections | unit tests | ✅ code 2026-12-08 |
 | P2.8 | Develop and debug P2.2–P2.7 on Week-1 **4B data only**; write the 4B development report | C | `Phase 1/` re-analysis, labelled *development* | `Phase 1/DEV_ANALYSIS.md` | runs end to end | 1 d |
 | P2.9 | Qwen3-8B: download (sha), `check_env.sbatch` to `ALL CHECKS PASSED` (fallbacks: `TRITON_ATTN`, then `backend: hf`) | S | 2× 2080 Ti | log | pre-flight passes | 0.5 d |
 | P2.10 | **8B Week-1 run** with P2.2–P2.7 enabled: Week-1 rule (headline) plus the first confirmatory H2 tests | S | `sbatch slurm/week1.sbatch` with `week1_qwen3_8b_en_bn.yaml` | `Phase 2/` run and report | verdict and H2 results logged | GPU ~1–2 days |

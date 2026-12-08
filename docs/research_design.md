@@ -193,6 +193,19 @@ Bengali script in the CoTs.
     reported next to centring, with the caveat that label prevalence differs by language.
   - To decide before P4 (implementation plan P2.4): a lexical-masking control, because the
     English signal is already decodable at layer 0.
+- 2026-12-08, after the Phase-2 tooling was run on the 4B *development* data (P2.8), before any
+  8B or other confirmatory data. Two numerical fixes; neither changes a hypothesis, threshold
+  or decision rule.
+  - *Judge scale.* Thresholds for the LLM judge use the margin log P(Yes) − log P(No) instead
+    of P(Yes). The ranking is identical (AUROC unchanged up to ties), but P(Yes) saturates at
+    exactly 1.0 in floating point for a share of items, which makes any threshold at the top
+    ties detect nothing. Week-1 `judge.jsonl` is not modified; margins for that run are in
+    `judge_logits.jsonl`.
+  - *Residualisation.* Covariates with SD < 0.01 in the English fitting set are dropped
+    before the OLS fit: their coefficients are not identified in English (script ratio is
+    near-constant there) and, applied to the target, they turn script-ratio
+    variation into noise. A within-target residualisation is reported as a sensitivity
+    analysis next to the registered English-fitted one.
 
 ## 5. Pre-registration addendum for Phase 2+ (2026-12-08, before any data)
 

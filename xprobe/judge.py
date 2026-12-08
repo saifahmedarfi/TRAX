@@ -43,13 +43,16 @@ def _first_token(tokenizer, s: str) -> int:
 
 @torch.no_grad()
 def judge_scores(model, tokenizer, prompts: list[str], reasonings: list[str], max_reasoning_tokens: int = 6000,
-                 template: str = JUDGE_TEMPLATE, desc: str = "judge") -> list[float]:
+                 template: str = JUDGE_TEMPLATE, desc: str = "judge", return_logits: bool = False):
+    """P(Yes) / (P(Yes) + P(No)) per item. With return_logits=True, also the margin
+    log P(Yes) - log P(No): same ranking, but it does not saturate at 1.0 in floating point,
+    so thresholds stay usable (research_design.md deviations log, 2026-12-08)."""
     yes = [_first_token(tokenizer, s) for s in ("Yes", " Yes")]
     no = [_first_token(tokenizer, s) for s in ("No", " No")]
     base = getattr(model, "model", model)
     head = model.get_output_embeddings()
     dev = input_device(model)
-    scores = []
+    scores, margins = [], []
     for p, r in tqdm(list(zip(prompts, reasonings)), desc=desc):
         ids = judge_prompt_ids(tokenizer, p, r, max_reasoning_tokens, template)
         h = base(input_ids=torch.tensor([ids], device=dev), use_cache=False).last_hidden_state[0, -1]
@@ -58,4 +61,5 @@ def judge_scores(model, tokenizer, prompts: list[str], reasonings: list[str], ma
         py = torch.logsumexp(lp[yes], 0)
         pn = torch.logsumexp(lp[no], 0)
         scores.append(torch.sigmoid(py - pn).item())
-    return scores
+        margins.append((py - pn).item())
+    return (scores, margins) if return_logits else scores

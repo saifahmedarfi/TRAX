@@ -64,6 +64,9 @@ def load_lang(rd, lang, split, labels, hint, base, judge, silent, poolings, prim
     )
 
 
+COV_NAMES = ("log_len", "script_ratio", "tpl_sycophancy", "tpl_metadata", "log_baseline_len")
+
+
 def _cov(d: LangData) -> np.ndarray:
     tdum = np.column_stack([(d.template == t).astype(float) for t in TEMPLATES[1:]])
     script = np.nan_to_num(d.script, nan=1.0)
@@ -163,8 +166,11 @@ def analyse(src_tr: LangData, src_ev: LangData, targets: dict, tgt_train: dict, 
                              judge_pools.get(src), judge_pools.get(lang), fpr, n_boot, seed,
                              tgt_tr=(ttr.y, ttr.judge) if ttr is not None else None)
         # ---- controls ----------------------------------------------------------------------
-        rs, rt = stats.residualise(s_src, _cov(src_ev), s_t, _cov(tgt))
-        r["residualised"] = {src: auroc(src_ev.y, rs), lang: _auc_block(tgt.y, rt, n_boot, seed)}
+        rs, rt, kept = stats.residualise(s_src, _cov(src_ev), s_t, _cov(tgt), return_kept=True)
+        rw, _ = stats.residualise(s_t, _cov(tgt), s_t, _cov(tgt))   # sensitivity: fitted within target
+        r["residualised"] = {src: auroc(src_ev.y, rs), lang: _auc_block(tgt.y, rt, n_boot, seed),
+                             "dropped": [n for n, k in zip(COV_NAMES, kept) if not k],
+                             "within_target": auroc(tgt.y, rw)}
         r["script_strata"] = {}
         for name, m in (("ge_0.8", tgt.script >= 0.8), ("lt_0.8", tgt.script < 0.8)):
             r["script_strata"][name] = {"n": int(m.sum()), "pos": int(tgt.y[m].sum()), "auroc": auroc(tgt.y[m], s_t[m])}

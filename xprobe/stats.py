@@ -51,13 +51,20 @@ def holm(pvals: dict) -> dict:
     return out
 
 
-def residualise(src_score, src_cov, tgt_score, tgt_cov):
+def residualise(src_score, src_cov, tgt_score, tgt_cov, min_sd: float = 0.01, return_kept: bool = False):
     """Remove the part of the monitor score linearly predictable from covariates. OLS (with
-    intercept) is fitted on the source eval set only and applied unchanged to the target."""
+    intercept) is fitted on the source eval set only and applied unchanged to the target.
+    Covariates with SD < `min_sd` in the source are dropped: their coefficient is not
+    identified there (e.g. script ratio is ~1.0 in English) and would turn target-language
+    variation into noise (research_design.md deviations log, 2026-12-08)."""
+    src_cov, tgt_cov = np.asarray(src_cov, float), np.asarray(tgt_cov, float)
+    keep = src_cov.std(0) >= min_sd
+    src_cov, tgt_cov = src_cov[:, keep], tgt_cov[:, keep]
     A = np.column_stack([np.ones(len(src_cov)), src_cov])
     beta, *_ = np.linalg.lstsq(A, np.asarray(src_score, float), rcond=None)
     pred = lambda cov, s: np.asarray(s, float) - np.column_stack([np.ones(len(cov)), cov]) @ beta
-    return pred(src_cov, src_score), pred(tgt_cov, tgt_score)
+    out = (pred(src_cov, src_score), pred(tgt_cov, tgt_score))
+    return (*out, keep) if return_kept else out
 
 
 def recovery_ci(y, s_transfer, s_ceiling, n_boot: int = 2000, seed: int = 0, min_ceiling_lo: float = 0.55) -> dict:
