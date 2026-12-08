@@ -255,3 +255,50 @@ subset. In the hint family, the RQ2 analogue is the transfer AUROC on `think_pre
 resource level falls on knowledge-intensive tasks such as MMLU. So in-language text monitors
 may *not* degrade on Bengali Global-MMLU. The paper's claim is the measured comparison,
 whichever direction it goes. "The text monitor fails" is not assumed.
+
+## 6. Pre-registration for Phase 2+ under proposal v3 (2026-12-08, before any Phase-2 data)
+
+Status: drafted 2026-12-08, **pending Saif's approval before the Qwen3-8B run (plan step P2.1)**.
+
+This entry was written after the Week-1 Qwen3-4B run and a literature pass ([19]–[22] in
+`docs/proposal.md`).
+- Where it differs from §5, it supersedes §5.
+- Week 1 (§2) and its decision rule are untouched.
+- **Development vs confirmatory:** Qwen3-4B EN→BN Week-1 data is the *development set* and may be
+  used to build and debug the methods below. Every test below is confirmatory only on cells not
+  generated as of this date: Qwen3-8B, other languages, other families.
+
+**Threshold methods** (probe and judge alike). The English threshold is set at 5% FPR on the
+English eval negatives of each method's own scores. Methods:
+1. raw transfer
+2. language-centring
+3. score standardisation (z-score by the target's unlabelled score mean and SD)
+4. **hint-free calibration pool:** threshold = 95th percentile of scores on the model's baseline
+   (no-hint) CoTs for that language's eval questions; English uses the same procedure on English
+   baseline CoTs
+5. pooled EN+ZH training (when zh cells exist)
+6. k-shot threshold refit: k ∈ {1, 2, 4, 8, 16, 32} per class, 200 draws, held-out TPR and FPR
+
+**Calibration parity gap** = |realised FPR_target − realised FPR_EN| under the same method, with a
+2000-resample bootstrap CI.
+
+**Hypotheses** (α = 0.05; Holm–Bonferroni across target languages within each model):
+- **H1 (C1):** transfer AUROC CI lower bound > 0.5. Probe − judge AUROC by paired bootstrap, with
+  no directional prediction.
+- **H2a (C2):** for the raw transferred probe, TPR at the transferred τ is lower than TPR at the
+  target's oracle 5%-FPR threshold. The paired bootstrap CI of the difference excludes 0.
+- **H2b (C2):** under the hint-free pool, the parity gap CI lies within ±0.05.
+- **H2c (C2):** the hint-free pool's parity gap is smaller than centring's and than
+  standardisation's (paired bootstrap CI of the difference excludes 0).
+- **H3 (C3):** as in §5 H5 (translated vs native; TOST margin 0.05).
+- **H4 (C4):** probe AUROC on *silent* positives (CoT has no hint reference, per the
+  native-speaker-checked keyword list, validated with κ ≥ 0.6 against an LLM verbalisation judge
+  on 100 items) vs all negatives has CI lower bound > 0.5. Confirmatory only in cells with ≥ 40
+  silent eval positives; otherwise descriptive. The silent flag defines a subset; it is never a
+  label.
+
+**Added baselines:** character 1–4-gram TF-IDF logistic regression, English-trained (transferred)
+and in-language. Layer-0 probe AUROC reported as an embedding floor.
+
+**Unchanged from §5:** paired bootstrap, residualised AUROC, script strata, leave-one-template-out,
+recovery-ratio CI rule, descriptive RQ5.

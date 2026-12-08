@@ -44,6 +44,16 @@ The setup is deliberately simple. A model is given a multiple-choice question wi
 
 ---
 
+## 📄 Proposal and plan
+
+| Document | What's in it |
+|---|---|
+| [`docs/proposal.md`](docs/proposal.md) | Research proposal v3: research questions, novelty claims C1–C4, related-work table, hypotheses |
+| [`docs/implementation_plan.md`](docs/implementation_plan.md) | Phase-by-phase plan (P0–P7) with step IDs, checkboxes, gates and the run log |
+| [`docs/research_design.md`](docs/research_design.md) | Pre-registered protocol, decision rule and deviations log |
+
+---
+
 ## 🔐 Confidentiality — what's public here
 
 > [!IMPORTANT]

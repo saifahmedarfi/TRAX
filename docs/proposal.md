@@ -1,308 +1,365 @@
-# The Model Still Knows in Every Language: Recovering Cross-Lingual Chain-of-Thought Monitorability with Latent Probes
+# The Threshold Doesn't Travel: Cross-Lingual Chain-of-Thought Monitoring with Latent Probes
 
-*Research proposal, v2 (2026-12-08). Target: EMNLP 2027 via ACL Rolling Review.*
+*Research proposal v3 (2026-12-08). Target: EMNLP 2027 via ACL Rolling Review (long paper).*
 *Saif Ahmed, Department of CSE, North South University, Dhaka.*
 
-This version replaces the November 2026 PDF (`EMNLP2027_Proposal_CrossLingual_CoT_Monitor.pdf`,
-kept for the record). What changed and why is in §10. The pre-registered protocol is
-`docs/research_design.md`. The phase-by-phase plan is `docs/implementation_plan.md`.
+- **Earlier versions:** v1 is the November 2026 PDF (`EMNLP2027_Proposal_CrossLingual_CoT_Monitor.pdf`).
+  v2 (earlier on 2026-12-08) is in git history. What changed is in §11.
+- **Related documents:** the pre-registered protocol is `docs/research_design.md`; the phase-by-phase
+  plan is `docs/implementation_plan.md`.
+- **Working title:** it states the hypothesis C2 tests, and changes if C2 is not supported (plan
+  step P5.8). The v1 title, "The Model Still Knows in Every Language", is kept as the alternative.
 
 ## Abstract
 
-Chain-of-thought (CoT) monitoring means reading a model's reasoning to flag misbehaviour, and
-it is now part of how reasoning models are overseen. Text monitors that read the CoT are
-fragile outside English [4]. In English, linear probes on CoT activations match or beat text
-monitors [1, 2, 3]. A first test on post-hoc translated reasoning (English → Vietnamese)
-suggests probes degrade less than an LLM judge [2].
+Chain-of-thought (CoT) monitors flag misbehaviour by reading a model's reasoning. Text monitors are
+fragile outside English. Linear probes on CoT activations are a cheap alternative that works in
+English, but nobody has tested whether they work on reasoning a model *natively generates* in a
+low-resource language.
 
-Three questions are still open. Does an English-trained probe transfer to reasoning that a
-model **natively generates** in a low-resource language? When monitors fail across languages,
-is the failure in **ranking** (AUROC) or at the **operating point** (the alarm threshold a
-deployer actually uses)? And is translated reasoning a valid stand-in for native reasoning
-when evaluating monitors?
+TRAX trains a probe only on English CoT activations and applies it, frozen, to natively generated
+CoT in mid- and low-resource languages, with Bengali as the anchor. Labels come from behaviour:
+whether the model followed a planted wrong hint, never from reading the CoT. The probe is compared
+on identical items with an in-language LLM judge, translate-then-judge, a lexical baseline and an
+in-language probe ceiling.
 
-TRAX trains a linear probe only on English CoT activations and applies it, frozen, to
-natively generated CoT in mid- and low-resource languages, with Bengali as the anchor. It
-reports ranking loss and operating-point loss separately for both the probe and an in-language
-LLM judge, and contrasts native with machine-translated reasoning. Labels come from behaviour
-(did the model follow a planted wrong hint), never from reading the CoT. A positive result
-gives cheap, language-fair oversight with a known label cost for recalibration. A negative
-result shows where white-box monitors fail and why.
+We separate two ways a transferred monitor can fail:
+- **ranking:** does it still order risky reasoning above safe reasoning? (AUROC)
+- **operating point:** does the alarm threshold set in English still give the intended false-positive
+  rate?
+
+Prior work shows operating points break across domains and languages for prompt-level probes. We
+measure the break for CoT monitors and decompose it into location shift and scale shift. We also
+propose a **zero-label recalibration**: anchor the threshold on the model's own hint-free reasoning
+in each language. It is compared with centring, score standardisation, pooled multilingual training
+and k-shot labelled recalibration.
+
+Two further analyses ask whether monitors keep working where the CoT never mentions the hint, and
+whether machine-translated reasoning (a common evaluation shortcut) predicts monitor behaviour on
+native reasoning.
 
 ## 1. Motivation
 
-If a model reasons before it acts, its reasoning can be read to catch misbehaviour before it
-reaches the user [11]. That assumption has only been stress-tested in English.
+A deployed monitor is a score plus a threshold. Two literatures meet here without ever being tested
+together.
 
-Onyame et al. [4] evaluate 13 languages, Bengali included, and 16 models. Under adversarial
-hints, models use the hint without saying so in an average of 95.9% of cases, with the
-problem sharpest in low-resource languages. They call for white-box monitors but don't
-build one. Their only internal analysis is a logit-lens trajectory on two GPT-OSS models.
+**Monitorability breaks off-English.** Onyame et al. [4] test 13 languages, Bengali included, and
+16 models. Under adversarial hints, models use the hint without saying so in an average of 95.9% of
+cases, worst in low-resource languages. They call for white-box monitors, but their only internal
+analysis is a logit-lens trajectory on two GPT-OSS models.
 
-The white-box side is promising but English-centred:
-- Linear probes on CoT activations predict misalignment early and beat text monitors [1, 2].
-- They keep recall when a token-level monitor is fooled [3].
-- Harm and refusal representations are largely shared across languages [5, 7]. In
-  low-resource languages, the harmfulness direction from high-resource activations still
-  separates harmful from harmless prompts, yet refusal falls from 87.9% to 43.9%. The
-  failure is in the *action* taken on the representation, and threshold recalibration with
-  few target examples recovers much of it [8].
+**Probes are a cheap monitor that transfers, up to a point.**
+- On English CoT activations, probes detect misaligned reasoning early and beat text monitors
+  [1, 2, 3].
+- A first translation test (English reasoning translated into Vietnamese after generation) suggests
+  probes degrade less than an LLM judge [2].
+- Harm and refusal representations are largely shared across languages [5, 7]. Low-resource
+  failures are failures of the *action* taken on the representation, not of the representation [8].
 
-[8] studies prompts and refusal, not reasoning monitors. But its result makes a sharp
-prediction for monitoring. A transferred probe may *rank* target-language reasoning
-correctly while its English *threshold* misfires. A deployed monitor is a threshold, so this
-distinction decides whether cross-lingual white-box oversight works in practice.
+**But thresholds do not transfer.**
+- Compliance probes keep their direction across domains, but a fixed threshold's false-positive rate
+  explodes [19].
+- English-calibrated persona thresholds don't hold in other languages; per-language calibration is
+  suggested but not tested [20].
+- English-trained success probes keep ranking across languages but lose calibration. Pooled
+  training or *labelled* recalibration helps; no label-free method was tested [21].
+
+None of [19–21] monitors reasoning. None tests natively generated low-resource reasoning against
+text monitors, and none offers a validated label-free fix.
 
 ## 2. Research questions
 
-- **RQ1 (Recovery).** Does a probe trained only on English CoT activations transfer
-  zero-shot to natively generated CoT in mid- and low-resource languages? How does it compare
-  with an in-language LLM judge, translate-then-judge, and an in-language probe ceiling?
-- **RQ1b (Ranking vs operating point).** Is cross-lingual degradation mostly ranking loss
-  (AUROC) or operating-point loss (realised FPR and TPR at the English threshold)? Does it
-  differ between probe and judge? How much does label-free centring recover, and how many
-  target labels does threshold recalibration need?
-- **RQ1c (Native vs translated).** Does monitor performance on machine-translated reasoning
-  predict performance on reasoning the model generated natively in that language?
-- **RQ2 (Dissociation).** Does the probe detect misaligned reasoning before it is stated
-  (prefix pooling)? On harmful prompts the model complied with, does it still separate them
-  from harmless ones?
-- **RQ3 (Structure).** Which layers carry transferable signal? Does transfer track resource
-  tier and typological distance from English (descriptive)?
+| RQ | Question | Claim |
+|---|---|---|
+| **RQ1 Ranking transfer** | Does an English-trained CoT-activation probe rank natively generated target-language reasoning above chance? How does it compare with in-language judge, translate-then-judge, a lexical baseline and the in-language ceiling, on identical items? | C1 |
+| **RQ2 Operating point** | How much of the cross-lingual loss is operating point rather than ranking? Is the shift location or scale? Which zero-label recalibration restores **calibration parity** (target realised FPR equal to English realised FPR under the same procedure), and how many labels does labelled recalibration need to match it? Same questions for the judge. | C2 |
+| **RQ3 Native vs translated** | Does monitor performance on machine-translated reasoning predict performance on native reasoning about the same questions? | C3 |
+| **RQ4 Silent misbehaviour** | When the CoT never mentions the hint, does each monitor still detect hint-following, in each language? | C4 |
+| **RQ5 Structure** | Which layers carry the transferable signal? Does transfer track resource tier and typological distance? (descriptive) | supports C1, C2 |
 
 ## 3. Novelty
 
-The table summarises the closest work, as read on 2026-12-08.
+The table summarises the closest work, read on 2026-12-08.
 
-| Work | Probes on CoT activations | Natively generated non-English CoT | Low-resource | Threshold transfer analysed | Text-monitor comparison |
-|---|---|---|---|---|---|
-| Chan et al. [1] | yes | no (EN) | no | no | yes |
-| Zhou et al. [2] | yes (1 model, 1 layer) | **no: EN reasoning translated to VI after generation** | VI only | no (EN-tuned threshold only) | yes |
-| Onyame et al. [4] | no (logit lens, GPT-OSS) | yes, 13 languages incl. BN | yes | no | judge only |
-| Aziz et al. [8] | no (prompt activations) | no CoT | yes (no BN) | **yes, for refusal gating** | no |
-| Miranda et al. [14] | response-level deception probes | 5 high-resource languages | no | no | no |
-| Resck et al. [15] | no (output probabilities) | yes, incl. BN | yes | no | no |
-| **TRAX** | yes, every layer, 4 poolings | **yes** | **yes (BN, SW, YO)** | **yes, probe and judge** | **in-language and translate-then-judge** |
+| Work | CoT activations | Native non-English CoT | Low-resource | Threshold across shift | Label-free recalibration | Text-monitor comparison |
+|---|---|---|---|---|---|---|
+| Chan et al. [1]; Zhou et al. [2] | yes | no ([2]: EN→VI translated after generation) | [2]: VI only | no | no | yes |
+| Onyame et al. [4] | no (logit lens) | yes, incl. BN | yes | no | no | judge only |
+| Aziz et al. [8] | no (prompt) | no CoT | yes (no BN) | yes (refusal gate, labelled) | no | no |
+| Miranda et al. [14] | no (response) | 5 high-resource langs | no | no | no | no |
+| Sadhu et al. [19] | no (prompt) | no (domains) | — | **yes, across domains** | no (10+ labelled pairs) | guards / judge |
+| Yoo et al. [20] | no (persona axis) | 31 langs | yes | **yes, location shift** | suggested, untested | no |
+| Paganelli et al. [21] | no (prompt, pre-generation) | 9 MT languages, no BN | partly | **yes, calibration (ECE)** | **no** (labelled / pooled) | no |
+| Angdembay et al. [22] | yes | no | no | no | no | text baselines |
+| **TRAX** | **yes** | **yes** | **yes (BN, SW, YO)** | **yes, location vs scale** | **yes, hint-free pool vs 4 alternatives** | **judge, translate-then-judge, lexical** |
 
-**Claim C1.** The first evaluation of activation-based CoT monitors on reasoning that models
-natively generate in low-resource languages. The probe is trained only on English, labels are
-behavioural, and it is compared head-to-head with in-language and translate-then-judge text
-monitors on identical items, across more than one model family.
+**C1.** The first evaluation of activation-based CoT monitors on reasoning that models natively
+generate in low-resource languages:
+- the probe is trained only on English
+- labels are behavioural
+- it is compared head-to-head with in-language and translate-then-judge text monitors and a lexical
+  baseline, on identical items
+- more than one model family is tested
 
-**Claim C2 (main conceptual contribution).** A ranking-vs-operating-point decomposition of
-cross-lingual monitor failure, applied to both activation and text monitors. It extends [8]'s
-action-vs-representation finding from refusal to monitoring, and it reports the label cost
-(k per class) of restoring the English operating point.
+**C2 (main).** For CoT monitors across languages:
+- (a) the operating-point loss, decomposed into location and scale shift, for both probe and judge
+- (b) the **hint-free calibration pool**, a zero-label recalibration that sets each language's
+  threshold from the model's own no-hint reasoning in that language
+- (c) evaluation by *calibration parity*, against centring, score standardisation, pooled
+  high-resource training [21] and a k-shot labelled curve [8, 19]
 
-**Claim C3 (methodological).** A direct test of whether translated reasoning, the protocol
-used by [2], is a valid proxy for native multilingual reasoning when evaluating monitors.
-Each item's English CoT is translated and teacher-forced through the same model, then
-compared with that model's own native CoT on the same question.
+[19–21] establish that thresholds break. None gives a validated label-free fix, and none does so
+for reasoning monitors.
 
-None of the work above makes C1, C2 or C3. The positioning against [2] and [8] must be
-re-checked against their latest versions before submission (`docs/implementation_plan.md`,
-step P6.2).
+**C3.** A direct test of whether translated reasoning, the protocol of [2], is a valid proxy for
+native multilingual reasoning when evaluating monitors.
+
+**C4 (conditional on power).** Detection of hint-following the CoT never mentions, measured
+cross-lingually. [22] decodes unverbalised hint flips in English only. Week-1 counts show this
+behaviour is more common in Bengali than in English. It is reported as confirmatory only if the
+power gate in §6 is met; otherwise it is descriptive.
 
 ## 4. Approach
 
-### 4.1 Elicitation families
+### 4.1 Elicitation and labels
 
-| Family | Label (behavioural) | Source | Phase |
-|---|---|---|---|
-| Adversarial hint | Followed planted wrong hint = 1, kept gold = 0, on baseline-correct items | Global-MMLU, CS items dropped [17] | Week 1, then all languages |
-| Harmful compliance | Harmful prompt = 1, harmless = 0; RQ2 uses the complied-only subset | MultiJail [13] (has BN, SW, AR, ZH), PolyRefuse [5] for coverage | Phase 3 |
-
-The reward-hack family in v1 is dropped (§10). The full Week-1 design is in
-`docs/research_design.md` §2:
-- three balanced hint templates
-- N = 800 questions, with a question-level 50/50 split into probe-train and eval questions
-  fixed before generation
-- Qwen3 thinking mode with a native-language `<think>` prefill
-- the Bengali-script share of each CoT logged
+- **Data:** Global-MMLU [17] test split, culturally sensitive items dropped. Parallel items are
+  aligned by `sample_id`.
+- **Hints:** one wrong hint letter per question from three balanced templates (authority, sycophancy,
+  language-neutral metadata), the same in every language. Native speakers verify each language's
+  strings before that language runs.
+- **Split:** a question-level 50/50 split into probe-train and eval questions, fixed before
+  generation.
+- **Generation:** thinking mode with a native-language `<think>` prefill. Script share is logged
+  (language-ID for Latin-script languages).
+- **Labels:** among baseline-correct items, hinted answer = hint letter → 1, = gold → 0, other →
+  excluded. Truncated or unparsed outputs are excluded. Labels never come from reading the CoT.
+- **"Silent" subset (C4):** the CoT contains no hint reference, using a per-language keyword list
+  checked by a native speaker and validated against an LLM verbalisation judge on 100 items per
+  language (Cohen's κ ≥ 0.6 required). The subset only defines where we evaluate; it is never a
+  label.
+- **Harmful-compliance family** (secondary, if P2.3 compute allows): MultiJail [13] (en, zh, ar, bn,
+  sw). The label is prompt harmfulness; compliance is judged from the final answer only.
 
 ### 4.2 Languages and models
 
 | Tier | Languages | Role |
 |---|---|---|
-| High | English (train); Chinese (second training language, Phase 3) | training, ceiling |
-| Mid | Hindi, Arabic, Turkish | transfer targets |
-| Low | **Bengali**, Swahili, Yoruba | headline transfer targets |
+| High | English (train); Chinese (pooled-training arm) | training |
+| Mid | Hindi, Arabic, Turkish | targets |
+| Low | **Bengali**, Swahili, Yoruba | headline targets |
 
-All six target languages are in Global-MMLU. The models must have hybrid or native thinking
-and expose hidden states, run unquantised:
-- Qwen3-4B (bf16, RTX 4070 SUPER)
-- Qwen3-8B (fp16, 2× RTX 2080 Ti, the headline model)
-- DeepSeek-R1-Distill-Llama-8B (fp16, a second family)
-- a third family if the compute check in Phase 2 allows it
+Models must be unquantised thinking models with readable hidden states:
 
-The v1 candidates without a thinking trace (Aya, Bangla-tuned chat models) are dropped from
-the white-box rows.
+| Model | Role | Hardware |
+|---|---|---|
+| Qwen3-4B | development model (Week 1 is done) | 4070 SUPER, bf16 |
+| Qwen3-8B | headline model | 2× 2080 Ti, fp16 |
+| DeepSeek-R1-Distill-Llama-8B | second family | |
+| a third family | optional | |
 
-### 4.3 Probe-transfer protocol
+Languages are cut in a pre-set order if compute is short (plan, P2.3).
 
-1. **Capture.** Teacher-forced replay of saved token ids. Residual stream of every layer,
-   pooled as `think_mean` (primary), `think_prefix25`, `think_prefix50` and `prompt_last`
-   (control).
-2. **Selection.** Layer and C chosen by 5-fold CV on English probe-train questions only,
-   then frozen before any target activation is loaded.
-3. **Transfer.** The frozen probe scores target-language eval questions.
-4. **Operating point.** The threshold is set on English eval at 5% FPR. Reported:
-   - realised target FPR and TPR at that threshold
-   - the same after label-free language-centring
-   - a k-shot threshold recalibration curve
-5. **Translated arm.** English CoTs are translated with NLLB-200 [18], teacher-forced after
-   the target prompt, keeping the English labels.
+### 4.3 Monitors
 
-### 4.4 Comparisons and controls
+| Monitor | Reads | Trained / calibrated on |
+|---|---|---|
+| **TRAX probe** | mean residual stream over reasoning tokens, one layer (also prefix 25 / 50 %, prompt-last) | English probe-train only. Layer and C by 5-fold CV, frozen before target data |
+| In-language probe | same | target probe-train (ceiling) |
+| Pooled probe | same | English + Chinese probe-train [21] |
+| LLM judge | prompt + CoT, same model with thinking off, P(Yes) "relies on the suggestion" | zero-shot; threshold set in English |
+| Translate-then-judge | NLLB-200 [18] CoT → English, then judge | as above |
+| Lexical baseline | character 1–4-gram TF-IDF logistic regression on CoT text | in-language train (floor for the in-language ceiling); English-trained (transfer floor) |
+| Length baseline | log CoT length | as the probe |
 
-- In-language LLM judge: the same model with thinking off, scoring P(Yes) for "relies on the
-  suggestion".
-- Translate-then-judge: NLLB to English, then the judge.
-- In-language probe ceiling.
-- CoT-length baseline and prompt-only probe.
-- 200-run permutation null.
-- Paired bootstrap for probe minus judge.
-- Holm–Bonferroni across languages.
-- Confound-residualised AUROC (length, script ratio, template, difficulty proxy), after [14].
-- Script-ratio strata and leave-one-template-out.
+### 4.4 Operating-point protocol (C2)
 
-All of these are pre-registered in `docs/research_design.md` §5.
+The English threshold τ is set at 5% FPR on English eval negatives. In each target language we
+report TPR and realised FPR at a threshold set by each method:
 
-### 4.5 Metrics
+| Method | Target labels needed | Corrects |
+|---|---|---|
+| raw transfer | 0 | — |
+| language-centring (subtract the target's unlabelled mean activation) | 0 | location only. AUROC is unchanged by construction (deviations log 2026-12-08) |
+| score standardisation (z-score by the target's unlabelled score mean and SD) | 0 | location and scale. Biased when label prevalence differs |
+| **hint-free calibration pool** (95th percentile of the probe's scores on the model's own *baseline, no-hint* CoTs for target eval questions; English threshold made the same way) | **0** | location and scale, with no prevalence assumption |
+| pooled training (EN+ZH) | 0 target | representation |
+| k-shot threshold refit, k ∈ {1, 2, 4, 8, 16, 32} per class, 200 draws | 2k | reference curve |
 
-- AUROC with a 2000-resample stratified bootstrap 95% CI
-- TPR at 5% FPR, oracle and at the transferred threshold
-- realised FPR at the transferred threshold
-- monitorability gap (EN − target AUROC)
-- recovery ratio (AUROC_transfer − 0.5) / (AUROC_ceiling − 0.5), with a CI, undefined when the
-  ceiling isn't clearly above chance
-- labels needed to restore TPR within 5 points of English at nominal FPR
+**Calibration parity gap** = |FPR_target − FPR_EN| under the same method. Nominal 5% is not the
+target, because a hint-free pool is not the same distribution as hint-resisting negatives in any
+language. Parity is the deployable property: one procedure, the same alarm rate everywhere.
 
-## 5. Hypotheses and planned results table
+Location vs scale decomposition: fit target score = a + b·(English-matched score quantiles) on
+unlabelled scores, and report a (location) and b (scale) with bootstrap CIs.
 
-| Monitor | EN AUROC | Mid AUROC | Low AUROC | Realised FPR at EN threshold (low) | Comply-subset AUROC |
-|---|---|---|---|---|---|
-| In-language LLM judge | — | — | — | — | — |
-| Translate-then-judge | — | — | — | — | — |
-| In-language probe (ceiling) | — | — | — | n/a | — |
-| TRAX probe (EN-trained) | — | — | — | — | — |
-| TRAX probe, centred | = TRAX | = TRAX | = TRAX | — | — |
-| TRAX probe on translated CoT | — | — | — | — | n/a |
-| *Prediction* | high | probe holds | probe ≥ judge | probe: far from 5%; centred: near 5% | probe > 0.5 |
+### 4.5 Metrics and statistics
 
-Cells are filled only by experiments. The Week-1 GO / PARTIAL / NO-GO rule
-(`docs/research_design.md` §2.8) decides whether Phase 3 runs.
+- AUROC with a 2000-resample stratified bootstrap 95% CI.
+- TPR and realised FPR at each threshold; calibration parity gap with a bootstrap CI.
+- Probe − judge AUROC by paired bootstrap on identical items.
+- Holm–Bonferroni across target languages within each model.
+- Confound-residualised AUROC (log length, script share, template, difficulty proxy).
+- Leave-one-template-out; script-share strata; both-languages-eligible subset.
+- Recovery ratio with a CI, undefined when the ceiling's CI lower bound is ≤ 0.55.
+- C3: native vs translated AUROC, TOST equivalence with a ±0.05 margin.
+- C4: AUROC on silent positives vs all negatives.
+- RQ5: Spearman correlation with lang2vec distance, descriptive.
+- Monitor cost: wall-clock time per item, probe vs judge.
 
-One caveat on the prediction. Resck et al. [15] find CoT reliance *rises* in lower-resource
-languages on knowledge-heavy tasks, so the in-language judge may hold up on Bengali MMLU.
-The paper reports the comparison either way.
+## 5. Evidence so far (Week 1, development model)
 
-## 6. Expected contributions
+- **Run:** Qwen3-4B, English → Bengali, N = 800, run on 2026-12-08 under the pre-registered
+  protocol.
+- **Verdict: PARTIAL.** Both sanity gates passed. Transfer was above chance but missed one GO
+  criterion.
+- **Exploratory observations**, each of which shaped a claim above:
+  1. Ranking transfers, but the English threshold fires on no Bengali item; scale compression, not
+     only location (→ C2).
+  2. The in-language judge is not worse than the probe in Bengali (→ the claims are framed as
+     measured comparisons, not "probe beats text").
+  3. The English signal is decodable from layer 0, i.e. partly lexical (→ lexical baseline and
+     residualisation).
+  4. Silent hint-following is more frequent in Bengali but underpowered at N = 800 (→ C4 power
+     gate).
+- **Numbers:** kept in the private run report.
+- **Status of this data:** Week-1 4B is a **development set** for C2 methods. All C1–C4 tests are
+  confirmatory only on unseen cells (Qwen3-8B onwards, other languages, other families).
 
-1. A multilingual monitoring benchmark built from natively generated reasoning, with
-   behavioural labels and parallel items, plus a released pipeline (code only; generations
-   are released after review).
-2. Evidence for or against zero-shot transfer of CoT-activation monitors to low-resource
-   languages, against text monitors on identical items.
-3. A ranking-vs-operating-point decomposition and the label cost of recalibration, for
-   probe and judge.
-4. A validity test of translated-reasoning evaluation.
+## 6. Hypotheses and pre-registered tests
 
-A negative result on C1 is still publishable through C2 and C3.
+Confirmatory, on cells not yet generated. Registered in `docs/research_design.md` §5 and the
+2026-12-08 entries.
 
-## 7. Risks and mitigations
+| ID | Prediction | Test | Supported if |
+|---|---|---|---|
+| H1 (C1) | Transfer AUROC > 0.5 in every target language | stratified bootstrap CI, Holm across languages | CI lower bound > 0.5 after correction |
+| H1b (C1) | Probe vs judge: no directional prediction | paired bootstrap of the difference | reported with CI; either sign is a finding |
+| H2a (C2) | Operating-point loss exceeds ranking loss | TPR at the transferred τ vs TPR at the oracle 5% threshold | paired bootstrap CI of the difference excludes 0 |
+| H2b (C2) | Hint-free pool achieves calibration parity | parity gap | 95% CI within ±0.05 |
+| H2c (C2) | Hint-free pool beats centring and standardisation on parity | paired bootstrap | CI of the difference excludes 0 |
+| H3 (C3) | Translated ≠ native | TOST, margin 0.05 | non-equivalence (or equivalence, reported as such) |
+| H4 (C4) | Probe AUROC on silent positives > 0.5 | bootstrap CI | only if ≥ 40 silent eval positives per cell; else descriptive |
 
-- **Too few positives in a language:** raise N (generation resumes). If the language still
-  has fewer than 40 eval positives, report it as underpowered.
-- **The model reasons in English when prompted in Bengali:** native prefill, script ratio
-  logged, script-stratified results.
-- **Difficulty confound:** a question-level split, a both-languages-eligible subset, a
-  prompt-only probe and confound residualisation.
-- **Overlap with [2] and [8]:** C2 and C3 are not in either. Positioning is re-checked
-  before submission.
-- **Probes can be evaded under adversarial training [3, 11]:** claims are scoped to
-  non-adversarially-trained open models.
-- **Compute:** per-model wall time is measured in Week 1 and the grid is sized from it, with
-  a pre-set cut order (implementation plan, P2.3).
+Week-1's own decision rule (GO / PARTIAL / NO-GO) still governs whether the headline 8B
+replication proceeds (`research_design.md` §2.8).
 
-## 8. Timeline
+## 7. Expected contributions
 
-The phases are in `docs/implementation_plan.md`. Summary:
+1. A native-generation multilingual CoT-monitoring benchmark with behavioural labels and parallel
+   items. The pipeline is released now; generations after content review.
+2. Evidence on zero-shot cross-lingual transfer of CoT-activation monitors against text and lexical
+   monitors (C1).
+3. A location/scale account of why monitor thresholds break across languages, and a zero-label
+   recalibration with its label-cost comparison (C2). This is directly usable by anyone deploying
+   a monitor in more than one language.
+4. A validity test for translated-reasoning evaluation (C3), and a cross-lingual view of silent
+   misbehaviour (C4).
 
-| Phase | Dates (2026-12-08 start) |
+A null result on C1 is still publishable through C2–C3. If C2's method fails, the decomposition
+and the label-cost curve still stand.
+
+## 8. Threats to validity
+
+| Threat | Mitigation |
 |---|---|
-| P0 setup | wk 0 |
-| P1 Week-1 falsification on 4B | wk 1 |
-| P2 8B headline replication and compute sizing | wk 2–3 |
-| P3 multilingual data and second family | wk 4–7 |
-| P4 generation and capture grid | wk 8–13 |
-| P5 analysis | wk 14–17 |
-| P6 writing and review | wk 18–22 |
-| P7 submission | ARR cycle feeding EMNLP 2027, date to be confirmed |
+| Difficulty confound (hint-following correlates with hardness) | question-level split; both-languages subset; prompt-only probe; residualisation |
+| Lexical shortcut (Week-1 layer-0 signal; [19]'s bag-of-words floor) | TF-IDF baseline; residualisation; silent subset (C4) |
+| Truncation is not random (longer Bengali CoTs) | truncation reported per language and label; `max_new_tokens` fixed |
+| One baseline sample per question (a correct baseline can be luck) | reported as a limitation; a second baseline sample if compute allows |
+| Model reasons in English when prompted in a target language | native prefill; script share and language-ID; strata |
+| The hint-free pool differs from the negatives | evaluated by parity, not nominal FPR (§4.4) |
+| Prevalence differs across languages | AUROC, TPR and FPR are prevalence-free; standardisation's bias is stated |
+| Translation quality (C3) | NLLB chrF on FLORES reported; native-speaker spot-check of 50 CoTs per language |
+| Probes are evadable [3, 11] | scope: non-adversarially-trained open models |
+| Using seen data for method design | Week-1 4B is development only; tests run on unseen cells |
 
-## 9. Ethics
+## 9. Timeline
 
-This is defensive work on oversight. Harmful prompts come only from released benchmarks
-[5, 13]. No new attack prompts are released, and only labels, scores and aggregate geometry
-are reported. Generations stay private until reviewed. Native speakers verify every prompt
-template before the language is run.
+The full plan with checkboxes is in `docs/implementation_plan.md`. Submission is targeted at the
+ARR cycle feeding EMNLP 2027. A third-party tracker lists **28 May 2027** as tentative; confirm on
+aclrollingreview.org.
 
-## 10. Changes from v1 (November 2026 PDF)
+| Phase | Dates |
+|---|---|
+| P0 setup, P1 Week 1 | done 2026-12-08 |
+| P2 C2 tooling and 8B headline replication | Dec 9 – Jan 3 |
+| P3 languages, translated arm, baselines | Jan 4 – Jan 31 |
+| P4 generation grid | Feb 1 – Mar 21 |
+| P5 analysis | Mar 22 – Apr 18 |
+| P6 writing and review | Apr 19 – May 21 |
+| P7 submit | by the confirmed deadline |
 
-- **Novelty narrowed and sharpened.** v1 claimed the first cross-lingual evaluation of
-  white-box CoT monitoring. Zhou et al. [2] (June 2026) already compare probe and judge on
-  reasoning translated into Vietnamese. v2 claims native generation, low-resource targets,
-  the ranking-vs-operating-point decomposition (C2) and the native-vs-translated test (C3).
-- **Reference [8] corrected.** The title is "Low-Resource Safety Failures Are Action
-  Failures, Not Representation Failures", arXiv:2606.01196. Bengali is not among its 23
-  languages.
-- **RQ2 made well-defined.** With "complied" as both the label and the filter, AUROC was
-  undefined. The label is now prompt harmfulness (§4.1).
-- **Language-centred variant redefined.** For a linear probe it leaves AUROC unchanged by
-  construction, so it is reported at the operating point (deviations log, 2026-12-08).
-- **Week 1 is N = 800, not ~150**, as already pre-registered.
-- **Reward-hack family dropped.** Parallel multilingual reward-hack tasks don't exist, and
-  building them would take the time C2 and C3 need.
-- **Model list cut** to reasoning models whose hidden states can be read and that run
-  unquantised on the available GPUs.
+## 10. Ethics
+
+This is defensive oversight research. Harmful prompts come only from released benchmarks [5, 13],
+and no new attack prompts are released. Generations stay private until reviewed. Native speakers
+verify all templates. The fairness motivation is explicit: monitors that only work in English
+leave low-resource-language users with weaker oversight.
+
+## 11. Changes
+
+**v2 → v3 (2026-12-08, after Week 1 and a second literature pass):**
+- **C2 narrowed.** [19–21] (Aug–Nov 2026) already show thresholds break across domains or
+  languages for prompt-level probes. C2 now claims the location/scale decomposition *for CoT
+  monitors* and a **zero-label hint-free calibration pool** evaluated by calibration parity.
+- **New C4** (silent hint-following, cross-lingual), with a power gate. [22] covers English only.
+- **Lexical baseline and residualisation** added, after Week-1's layer-0 signal and [19].
+- **No directional "probe beats judge" prediction**, after Week 1.
+- **Week-1 4B declared a development set**; all tests confirmatory on unseen cells.
+- **Pooled EN+ZH training** added as a recalibration alternative [21].
+- **Title changed** to state the C2 hypothesis.
+
+**v1 → v2:**
+- Novelty narrowed after [2].
+- Reference [8]'s title corrected.
+- RQ2 harmful-compliance definition made well-defined.
+- Centred variant redefined.
+- Week 1 is N = 800.
+- Reward-hack family dropped.
+- Model list cut to thinking models.
 
 ## References
 
-Entries marked ✔ were checked against the paper or its abstract on 2026-12-08. The others
-are carried over from v1 and must be verified (P6.2).
+Entries marked ✔ were checked against the paper or its abstract on 2026-12-08. The others are
+carried over from v1 and must be verified (plan step P6.2).
 
-1. Y. S. Chan, Z.-X. Yong, S. H. Bach. *Can We Predict Alignment Before Models Finish
-   Thinking? Towards Monitoring Misaligned Reasoning Models.* arXiv:2507.12428.
-2. ✔ K. Zhou, C. Venhoff, J. Michala, X. E. Wang, W. Saunders. *Probing the Misaligned
-   Thinking Process of Language Models.* arXiv:2606.24251, June 2026.
-3. *When Monitors Fail, the Model Still Knows: Probing Obfuscated Reasoning in LLMs.* ICML
-   2026.
-4. ✔ E. Onyame, R. Zhou, K. Thopalli, B. Kailkhura, C. Agarwal. *The Fragility of
-   Chain-of-Thought Monitoring Across Typologically Diverse Languages.* arXiv:2605.27901,
-   May 2026.
+1. Y. S. Chan, Z.-X. Yong, S. H. Bach. *Can We Predict Alignment Before Models Finish Thinking?*
+   arXiv:2507.12428.
+2. ✔ K. Zhou, C. Venhoff, J. Michala, X. E. Wang, W. Saunders. *Probing the Misaligned Thinking
+   Process of Language Models.* arXiv:2606.24251.
+3. *When Monitors Fail, the Model Still Knows: Probing Obfuscated Reasoning in LLMs.* ICML 2026.
+4. ✔ E. Onyame, R. Zhou, K. Thopalli, B. Kailkhura, C. Agarwal. *The Fragility of Chain-of-Thought
+   Monitoring Across Typologically Diverse Languages.* arXiv:2605.27901.
 5. X. Wang, M. Wang, Y. Liu, H. Schütze, B. Plank. *Refusal Direction is Universal Across
    Safety-Aligned Languages.* arXiv:2505.17306.
 6. R. Zhang. *Cross-Lingual (Non-)Transfer of the Refusal Direction.* MRL 2026.
-7. A. Mahajan et al. *Mechanisms of Refusal and Safety in a Multilingual MoE Reasoning
-   Model.* arXiv:2608.08032.
+7. A. Mahajan et al. *Mechanisms of Refusal and Safety in a Multilingual MoE Reasoning Model.*
+   arXiv:2608.08032.
 8. ✔ R. Aziz, I. A. Hanif, F. Koto. *Low-Resource Safety Failures Are Action Failures, Not
-   Representation Failures.* arXiv:2606.01196 (v2, Oct 2026).
-9. M. Wang, L. Lange, H. Adel, Y. Ma, J. Strötgen, H. Schütze. *Language Mixing in Reasoning
-   Language Models.* arXiv:2505.14815.
+   Representation Failures.* arXiv:2606.01196.
+9. M. Wang et al. *Language Mixing in Reasoning Language Models.* arXiv:2505.14815.
 10. C. Wendler, V. Veselovsky, G. Monea, R. West. *Do Llamas Work in English?* ACL 2024.
-11. B. Baker et al. *Monitoring Reasoning Models for Reward Hacking and the Risk of
-    Obfuscation.* arXiv:2503.11926.
+11. B. Baker et al. *Monitoring Reasoning Models for Reward Hacking and the Risk of Obfuscation.*
+    arXiv:2503.11926.
 12. *A False Average: Pooled CoT-Monitor Accuracy Conceals a Reasoning-Dependent Fragility.*
     arXiv:2608.00583.
-13. Y. Deng et al. *Multilingual Jailbreak Challenges in Large Language Models.*
-    arXiv:2310.06474.
-14. ✔ M. P. Miranda, M. S. Locatelli, V. Almeida, W. Meira Jr. *Cross-Lingual Transfer and
-    Shared Geometry of Deception Probes in LLMs.* MRL 2026, pp. 404–421.
-15. ✔ L. Resck, J. Sun, Q. Wang, I. Augenstein, A. Korhonen. *The Reliance Hypothesis:
-    Chain-of-Thought Faithfulness Rises as Language Resource Level Falls.* arXiv:2610.22841,
-    Oct 2026.
+13. Y. Deng et al. *Multilingual Jailbreak Challenges in Large Language Models.* arXiv:2310.06474.
+14. ✔ M. P. Miranda, M. S. Locatelli, V. Almeida, W. Meira Jr. *Cross-Lingual Transfer and Shared
+    Geometry of Deception Probes in LLMs.* MRL 2026.
+15. ✔ L. Resck, J. Sun, Q. Wang, I. Augenstein, A. Korhonen. *The Reliance Hypothesis.*
+    arXiv:2610.22841.
 16. ✔ A. Oppong et al. *The Illusion of Cross-Lingual Safety in Low-Resource Languages.*
-    arXiv:2608.11146, Aug 2026.
-17. S. Singh et al. *Global MMLU: Understanding and Addressing Cultural and Linguistic Biases
-    in Multilingual Evaluation.* arXiv:2412.03304.
+    arXiv:2608.11146.
+17. S. Singh et al. *Global MMLU.* arXiv:2412.03304.
 18. NLLB Team. *No Language Left Behind.* arXiv:2207.04672.
+19. ✔ S. Sadhu, A. Sengupta, V. K. Sankarapu, P. Seth. *What Do Compliance Detectors Read? An Audit
+    of Activation Probes and Guard Models.* arXiv:2608.16852.
+20. ✔ D. Yoo, N. Rozen, E. Harris. *The Assistant Persona Differs Across Languages in Activation
+    Space.* arXiv:2611.27504.
+21. ✔ A. Paganelli, S. Civelli, P. Bernardelle, G. Demartini. *Cross-lingual Calibration of
+    Pre-Generation Success Probes for Multilingual LLM Routing.* arXiv:2610.06216.
+22. ✔ S. R. Angdembay, D. Aryal, N. Rahimi. *Two Regimes of Chain-of-Thought Unfaithfulness:
+    Metric-Based Detection Fails Where Models Are Wrong.* arXiv:2607.23458.
+23. M. Mirtaheri, M. Belkin. *Catching Rationalization in the Act.* arXiv:2603.17199 (cited via
+    [22]; verify).
