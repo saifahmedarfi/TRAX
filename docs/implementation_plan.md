@@ -19,8 +19,8 @@ Rules that apply to every phase:
 
 | Phase | Weeks (from 2026-12-07) | Dates | Status |
 |---|---|---|---|
-| P0 Setup and pre-flight | wk 0 | Dec 7–13 | in progress |
-| P1 Week-1 falsification (Qwen3-4B, EN→BN) | wk 1 | Dec 14–20 | |
+| P0 Setup and pre-flight | wk 0 | Dec 7–13 | done except P0.5–P0.7 |
+| P1 Week-1 falsification (Qwen3-4B, EN→BN) | wk 1 | Dec 14–20 | done 2026-12-08: **PARTIAL** |
 | P2 Headline replication (Qwen3-8B) and compute sizing | wk 2–3 | Dec 21–Jan 3 | |
 | P3 Multilingual data, translated arm, harmful family | wk 4–7 | Jan 4–31 | |
 | P4 Generation and capture grid | wk 8–13 | Feb 1–Mar 14 | |
@@ -67,28 +67,30 @@ order, not by skipping controls.
 
 Everything here is pre-registered. Nothing in this phase changes the protocol.
 
-- [ ] **P1.1** `python -m xprobe.cli -c configs/week1_qwen3_4b_en_bn.yaml build`. This
+- [x] **P1.1** `python -m xprobe.cli -c configs/week1_qwen3_4b_en_bn.yaml build`. This
   downloads Global-MMLU once and fixes the 50/50 question split.
-- [ ] **P1.2** In tmux: `CONFIG=configs/week1_qwen3_4b_en_bn.yaml bash scripts/run_week1.sh`.
+- [x] **P1.2** In tmux: `CONFIG=configs/week1_qwen3_4b_en_bn.yaml bash scripts/run_week1.sh`.
   Stages: generate baseline → generate hint → label → capture → judge → probe. Log the
   start and end times.
-- [ ] **P1.3** Label gate (`runs/week1_qwen3_4b_en_bn/label_summary.json`):
+- [x] **P1.3** Label gate (`runs/week1_qwen3_4b_en_bn/label_summary.json`):
   - At least 40 Bengali eval positives. If fewer, raise `data.n_questions` and re-run
     generation, which resumes.
   - Bengali script ratio (median and share below 0.8).
   - Truncation rate per language and label.
-- [ ] **P1.4** Record `activations/nonfinite.json` counts per language. bf16 should give
+- [x] **P1.4** Record `activations/nonfinite.json` counts per language. bf16 should give
   about 0. More than 2% becomes an analysed limitation.
-- [ ] **P1.5** Copy the `report.md` verdict and table verbatim into the run log. Include the
+- [x] **P1.5** Copy the `report.md` verdict and table verbatim into the run log. Include the
   realised FPR at the EN threshold and the centred-variant row; these are the first H4 data
   points.
-- [ ] **P1.6** Apply the decision rule (`research_design.md` §2.8):
+- [x] **P1.6** Apply the decision rule (`research_design.md` §2.8):
   - SANITY FAIL → fix the setup and re-run P1 (this is not a verdict on transfer).
   - GO → P2.
   - PARTIAL → P2, with RQ3 and C2 as the central story.
   - NO-GO → P2, but run as the second-model confirmation for the negative framing.
 
 **Gate P1:** verdict recorded, with sha `1cfa9a7…`, wall time and NaN counts.
+*Done 2026-12-08:* PARTIAL. All numbers are in `Phase 1/PHASE1_REPORT.md`, which is local and
+kept out of git. Run via the papermill notebook in `Phase 1/`.
 
 ## P2 Headline replication on Qwen3-8B and compute sizing (wk 2–3)
 
@@ -106,7 +108,8 @@ Everything here is pre-registered. Nothing in this phase changes the protocol.
   4. Yoruba (keep Bengali and Swahili as the low tier)
 
   Write the cut into the deviations log **before** P4 starts.
-- [ ] **P2.4** Check that `prompt_last` and the CoT-length baseline are well below the
+- [ ] **P2.4** Decide on and pre-register the lexical-masking control (deviations log,
+  2026-12-08). Check that `prompt_last` and the CoT-length baseline are well below the
   `think_mean` probe in English. If not, the probe is reading difficulty or length, which is
   a P5 threat to address.
 
@@ -252,3 +255,5 @@ result, notes.
 | Date | Step | Config | Model sha | Wall time | Result | Notes |
 |---|---|---|---|---|---|---|
 | 2026-12-08 | P0.2–P0.3 | — | Qwen3-4B `1cfa9a7` | — | env + download OK | |
+| 2026-12-08 | P0.4 | week1_qwen3_4b_en_bn | Qwen3-4B `1cfa9a7` | — | ALL CHECKS PASSED | memory settings in deviations log |
+| 2026-12-08 | P1 | Phase 1 notebook (`562a6fb`) | Qwen3-4B `1cfa9a7` | 7 h 26 min | PARTIAL; sanity gates passed; 0 non-finite | details in `Phase 1/PHASE1_REPORT.md` |

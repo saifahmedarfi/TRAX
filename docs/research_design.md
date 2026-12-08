@@ -182,6 +182,17 @@ Bengali script in the CoTs.
   tokens, 2.04 full-length sequences at once, pre-flight `ALL CHECKS PASSED`. Also `flashinfer_sampler: false`: FlashInfer's
   top-k/top-p kernel fails to JIT-compile here, so vLLM's PyTorch sampler is used with the
   same T / top-p / top-k. `max_new_tokens` and `max_model_len` are unchanged.
+- 2026-12-08, **after** the Week-1 Qwen3-4B run (verdict PARTIAL), before any Phase-2 data.
+  This entry is informed by the 4B data. It applies to Phase 2+ only and does not touch the
+  Week-1 verdict.
+  - In Week 1, the English 5%-FPR threshold did not fire on any Bengali item, and centring
+    didn't fix it, because target scores are compressed in scale, not only shifted.
+  - Added to H4: a label-free *score-standardised* variant. Each language's probe scores are
+    z-scored by that language's own unlabelled mean and SD; the threshold is set on z-scored
+    English eval negatives at 5% FPR; TPR and realised FPR are reported in the target. It is
+    reported next to centring, with the caveat that label prevalence differs by language.
+  - To decide before P4 (implementation plan P2.4): a lexical-masking control, because the
+    English signal is already decodable at layer 0.
 
 ## 5. Pre-registration addendum for Phase 2+ (2026-12-08, before any data)
 

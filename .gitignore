@@ -12,3 +12,4 @@ configs/notebook_run.yaml
 .env.*
 .claude/settings.local.json
 *.egg-info/
+Phase 1/
