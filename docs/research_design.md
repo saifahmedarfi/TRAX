@@ -258,7 +258,8 @@ whichever direction it goes. "The text monitor fails" is not assumed.
 
 ## 6. Pre-registration for Phase 2+ under proposal v3 (2026-12-08, before any Phase-2 data)
 
-Status: drafted 2026-12-08, **pending Saif's approval before the Qwen3-8B run (plan step P2.1)**.
+Status: drafted 2026-12-08; **approved by Saif Ahmed on 2026-12-08**, before any Phase-2 data
+(plan step P2.1). From here on, changes need a new dated entry.
 
 This entry was written after the Week-1 Qwen3-4B run and a literature pass ([19]–[22] in
 `docs/proposal.md`).
