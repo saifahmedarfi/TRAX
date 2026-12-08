@@ -87,6 +87,10 @@ def vllm_engine_kwargs(g: dict, model_path: str) -> dict:
     )
     if g.get("max_num_seqs"):
         kw["max_num_seqs"] = g["max_num_seqs"]
+    if g.get("kv_cache_memory_gib"):
+        # Fixed KV budget instead of a utilisation fraction (vLLM's own suggestion when its
+        # warmup shrinks the cache below one max-length sequence on a GPU shared with a display).
+        kw["kv_cache_memory_bytes"] = int(g["kv_cache_memory_gib"] * 2**30)
     return kw
 
 
@@ -95,6 +99,11 @@ def set_vllm_attention_backend(g: dict) -> None:
     # fallback by itself, this only pins one if the automatic choice fails.
     if g.get("attention_backend"):
         os.environ["VLLM_ATTENTION_BACKEND"] = g["attention_backend"]
+    # FlashInfer JIT-compiles its top-k/top-p sampler with the pip nvcc; on some installs the
+    # CUDA headers don't match and engine start fails. `flashinfer_sampler: false` switches to
+    # vLLM's PyTorch sampler (same sampling parameters, so no protocol change).
+    if g.get("flashinfer_sampler") is False:
+        os.environ["VLLM_USE_FLASHINFER_SAMPLER"] = "0"
 
 
 def _gen_vllm(reqs, g: dict, tokenizer, sid, out_path: Path, model_path: str):

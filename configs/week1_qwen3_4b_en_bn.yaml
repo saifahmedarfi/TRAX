@@ -18,7 +18,10 @@ model:
 generation:
   dtype: bfloat16               # Ada supports bf16: no fp16 overflow risk
   tensor_parallel_size: 1
-  gpu_memory_utilization: 0.88
-  max_num_seqs: 12
+  gpu_memory_utilization: 0.89    # display holds ~1.2 GiB; 0.89 x 11.99 = 10.67 < 10.73 free
+  max_num_seqs: 8
+  enforce_eager: true           # vLLM 0.34 kept only 0.62 GiB KV with CUDA graphs on (needs 1.12 for one 8k seq)
+  kv_cache_memory_gib: 2.3      # fixed KV budget (~16k tokens); vLLM's warmup otherwise shrank it to 0.98 GiB
   disable_custom_all_reduce: false   # single GPU: irrelevant
   hf_batch_size: 2              # HF fallback: 7.5 GiB weights + 2 x ~1.1 GiB KV
+  flashinfer_sampler: false     # FlashInfer sampler JIT fails here (nvcc/header mismatch); PyTorch sampler

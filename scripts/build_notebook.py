@@ -1,10 +1,15 @@
 """Generate XProbe_Week1.ipynb from the package source, so the notebook never drifts.
 
-  python scripts/build_notebook.py
+  python scripts/build_notebook.py                      # -> XProbe_Week1.ipynb
+  python scripts/build_notebook.py --out "Phase 1/trax_phase1.ipynb"
+
+The first code cell holds only settings and is tagged `parameters`, so papermill can
+override them, e.g. `papermill in.ipynb out.ipynb -p MODEL_PATH ... -p RUN_NAME ...`.
 """
 
 from __future__ import annotations
 
+import argparse
 import json
 from pathlib import Path
 
@@ -18,8 +23,9 @@ def md(text: str):
     cells.append({"cell_type": "markdown", "metadata": {}, "source": text.strip("\n")})
 
 
-def code(text: str):
-    cells.append({"cell_type": "code", "metadata": {}, "execution_count": None, "outputs": [],
+def code(text: str, tags: list[str] | None = None):
+    meta = {"tags": tags} if tags else {}
+    cells.append({"cell_type": "code", "metadata": meta, "execution_count": None, "outputs": [],
                   "source": text.strip("\n")})
 
 
@@ -74,16 +80,19 @@ Long reasoning traces need about 1.2 GB of KV cache per 8k-token sequence on top
 The cell after this one checks whether the model fits before anything heavy runs.
 """)
 code("""
-import os
-from pathlib import Path
-
-PROJECT_DIR = Path.cwd()          # the repo root (folder containing this notebook)
+# Settings (papermill `parameters` cell: plain assignments only)
 MODEL_PATH  = "/path/to/models/Qwen3-8B"   # <-- EDIT: local HF-format model folder
 RUN_NAME    = "week1_qwen3_8b_en_bn"       # one run folder per model (8B fp16 fits 2x 2080 Ti)
 LANGUAGES   = ["en", "bn"]
 N_QUESTIONS = 800                 # raise if Bengali eval has < 40 positives (resume keeps old items)
 BACKEND     = "vllm"              # "hf" if the environment check (section 3) says vLLM fails
+GEN_EXTRA   = {}                  # extra generation settings, e.g. gpu_memory_utilization, max_num_seqs
+""", tags=["parameters"])
+code("""
+import os
+from pathlib import Path
 
+PROJECT_DIR = Path.cwd()          # the folder containing this notebook
 os.chdir(PROJECT_DIR)
 CONFIG  = "configs/notebook_run.yaml"
 RUN_DIR = PROJECT_DIR / "runs" / RUN_NAME
@@ -213,7 +222,7 @@ run_cfg = {
     "model": {"path": MODEL_PATH},
     "data": {"n_questions": N_QUESTIONS},
     "generation": {"backend": BACKEND, "dtype": DTYPE, "tensor_parallel_size": N_GPUS,
-                   "hf_batch_size": HF_BATCH},
+                   "hf_batch_size": HF_BATCH, **GEN_EXTRA},
 }
 Path(CONFIG).write_text(yaml.safe_dump(run_cfg, sort_keys=False))
 print(Path(CONFIG).read_text())
@@ -428,5 +437,9 @@ nb = {
 }
 for i, c in enumerate(nb["cells"]):
     c["id"] = f"cell-{i:03d}"
+ap = argparse.ArgumentParser()
+ap.add_argument("--out", default=str(OUT), help="output path (default: XProbe_Week1.ipynb in the repo root)")
+OUT = Path(ap.parse_args().out).resolve()
+OUT.parent.mkdir(parents=True, exist_ok=True)
 OUT.write_text(json.dumps(nb, ensure_ascii=False, indent=1), encoding="utf-8")
 print(f"wrote {OUT} ({len(cells)} cells)")

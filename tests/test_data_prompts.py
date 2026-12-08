@@ -61,3 +61,22 @@ def test_user_message_hint_placement():
     h = hint_text(it["hint_template"], it["lang"], it["hint_letter"])
     assert h not in base and h in hinted
     assert hinted.replace(h, "").replace("\n\n\n\n", "\n\n").strip() == base.strip()
+
+
+def test_flashinfer_sampler_switch(monkeypatch):
+    import os
+    from xprobe.generate import set_vllm_attention_backend
+
+    monkeypatch.delenv("VLLM_USE_FLASHINFER_SAMPLER", raising=False)
+    set_vllm_attention_backend({})
+    assert "VLLM_USE_FLASHINFER_SAMPLER" not in os.environ
+    set_vllm_attention_backend({"flashinfer_sampler": False})
+    assert os.environ["VLLM_USE_FLASHINFER_SAMPLER"] == "0"
+
+
+def test_vllm_kv_cache_budget():
+    from xprobe.generate import vllm_engine_kwargs
+
+    g = {"max_model_len": 8192}
+    assert "kv_cache_memory_bytes" not in vllm_engine_kwargs(g, "m")
+    assert vllm_engine_kwargs({**g, "kv_cache_memory_gib": 2.0}, "m")["kv_cache_memory_bytes"] == 2 * 2**30

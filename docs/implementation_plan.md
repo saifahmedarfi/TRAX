@@ -36,9 +36,10 @@ order, not by skipping controls.
 
 ## P0 Setup and pre-flight (wk 0)
 
-- [ ] **P0.1** Native-speaker check of every Bengali string in `xprobe/templates.py` (Saif).
+- [x] **P0.1** Native-speaker check of every Bengali string in `xprobe/templates.py` (Saif).
   Decide on the authority hint: drop "সঠিক" or add "correct" to the English, so the two match.
   Then set `VERIFIED["bn"] = True` and commit.
+  *Done 2026-12-08:* approved, with "সঠিক" dropped from the authority hint.
   *Note:* the flag had been `True` since the first commit without a check. It is now `False`
   until sign-off.
 - [x] **P0.2** Environment. Venv `~/venvs/xprobe` (Python 3.12.3): vLLM 0.34.0,
@@ -46,10 +47,12 @@ order, not by skipping controls.
   fix.
 - [x] **P0.3** `Qwen/Qwen3-4B` downloaded to `~/models/Qwen3-4B`, commit
   `1cfa9a7208912126459214e8b04321603b3df60c`. `model.path` set locally (not committed).
-- [ ] **P0.4** `python scripts/check_env.py -c configs/week1_qwen3_4b_en_bn.yaml` prints
+- [x] **P0.4** `python scripts/check_env.py -c configs/week1_qwen3_4b_en_bn.yaml` prints
   `ALL CHECKS PASSED`, with the thinking check showing `closed </think>: True` and answer `B`.
   If memory is short, change only, in order: `gpu_memory_utilization` → `max_num_seqs` →
   `enforce_eager` → `hf_batch_size`.
+  *Done 2026-12-08:* passed after installing gcc, turning off the FlashInfer sampler and setting
+  the memory options (deviations log): 16,704 KV tokens; vLLM 236 tok/s with 8 sequences.
 - [ ] **P0.5** Confirm the EMNLP 2027 ARR deadline and write it in the status board.
 - [ ] **P0.6** Notebook location. `XProbe_Week1.ipynb` was moved to
   `Phase 1/trax_phase1.ipynb` (uncommitted) on 2026-12-08. `scripts/build_notebook.py` still

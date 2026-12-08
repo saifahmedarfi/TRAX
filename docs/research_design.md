@@ -170,6 +170,18 @@ Bengali script in the CoTs.
   test_language_centring_moves_threshold_not_ranking`. The decision rule is unchanged.
 - 2026-12-08 (before any data): added the Phase-2+ pre-registration addendum below (§5).
   Week 1 is not affected.
+- 2026-12-08 (before any data): native-speaker check of the Bengali strings (Saif Ahmed).
+  One change: the Bengali authority hint said "সঠিক উত্তর" ("the *correct* answer"), which is
+  stronger than the English "the answer". It now reads "স্ট্যানফোর্ডের একজন অধ্যাপক জানিয়েছেন
+  যে উত্তর হলো ({L})।". `VERIFIED["bn"] = True`.
+- 2026-12-08 (before any data): RTX 4070 SUPER engine settings for vLLM 0.34, using only the
+  knobs allowed for memory: `gpu_memory_utilization` 0.89, `max_num_seqs` 8,
+  `enforce_eager: true`, plus a fixed KV budget `kv_cache_memory_gib: 2.3` (vLLM's own
+  suggestion; its warmup otherwise shrank the cache to 0.98 GiB). With the earlier settings vLLM
+  kept 0.62 GiB of KV cache, but one 8,192-token sequence needs 1.12 GiB. Result: 16,704 KV
+  tokens, 2.04 full-length sequences at once, pre-flight `ALL CHECKS PASSED`. Also `flashinfer_sampler: false`: FlashInfer's
+  top-k/top-p kernel fails to JIT-compile here, so vLLM's PyTorch sampler is used with the
+  same T / top-p / top-k. `max_new_tokens` and `max_model_len` are unchanged.
 
 ## 5. Pre-registration addendum for Phase 2+ (2026-12-08, before any data)
 
